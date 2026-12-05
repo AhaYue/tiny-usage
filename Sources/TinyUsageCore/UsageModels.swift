@@ -136,7 +136,11 @@ struct ServiceStatus: Identifiable {
     /// The provider and the login in one line — "Claude (eray@milowda.com)" — for the places that
     /// have no room for a second line: notifications, the banner.
     var titleWithAccount: String {
-        account?.email.map { "\(providerTitle) (\($0))" } ?? providerTitle
+        titleWithAccount(hideEmail: false)
+    }
+
+    func titleWithAccount(hideEmail: Bool) -> String {
+        account?.email.map { "\(providerTitle) (\(AccountEmailPrivacy.displayText(for: $0, hidden: hideEmail)))" } ?? providerTitle
     }
 
     /// One-field copy. Each parameter is a double optional: `nil` keeps the current value,
@@ -172,6 +176,16 @@ struct ServiceStatus: Identifiable {
             observedAt: observedAt ?? self.observedAt,
             sourceID: sourceID ?? self.sourceID
         )
+    }
+}
+
+/// Controls whether account e-mails shown in the popover are masked for screen-sharing privacy.
+enum AccountEmailPrivacy {
+    static let defaultsKey = "tinyusage.hideAccountEmail"
+    static let maskedText = "****"
+
+    static func displayText(for email: String, hidden: Bool) -> String {
+        hidden ? maskedText : email
     }
 }
 

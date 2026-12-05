@@ -4,6 +4,18 @@ To release: add a `## [x.y.z]` section at the top with a `### English` and a `##
 
 发布新版本时，在最上面加一节 `## [x.y.z]`，分别写 `### English` 和 `### 中文` 两个列表，再推送 `vx.y.z` 标签。这一节会成为 GitHub Release 说明，应用内更新窗口按用户语言显示对应列表。
 
+## [1.4.1]
+
+### English
+
+- Show each service’s account email directly beneath its header, with an eye button that masks or reveals all account emails together as `****` for screen sharing (also applied to unavailable banners and setup cards).
+- Extract the signed-in email from `agy` CLI logs when Antigravity falls back to `agy -p /usage`, and preserve the previously captured plan name when the CLI reports the same email.
+
+### 中文
+
+- 在卡片标题下方直接展示账号邮箱，并新增全局同步的眼睛按钮一键遮罩或显示全部邮箱（`****`），方便录屏或截图隐私保护（同样作用于不可用提示条与引导卡片）。
+- Antigravity 回退到 `agy -p /usage` 时从 CLI 日志识别当前登录邮箱，并在同一邮箱下保留此前从桌面端 RPC 获取到的套餐名称。
+
 ## [1.4.0]
 
 ### English

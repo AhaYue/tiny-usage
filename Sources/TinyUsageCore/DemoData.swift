@@ -29,12 +29,12 @@ enum DemoData {
                           models: [ModelStatus(name: "Fable", remainingPercent: 100,
                                                resetAt: now.addingTimeInterval(6 * 86_400 + 22 * 3600), window: .weekly)] + claudeGrants,
                           isAvailable: true, statusNote: "Demo data",
-                          account: AccountInfo(plan: "Max", email: nil), observedAt: now),
+                          account: AccountInfo(plan: "Max", email: "alex@example.com"), observedAt: now),
             ServiceStatus(name: "Codex", iconName: "codex",
                           sessionResetAt: now.addingTimeInterval(4 * 3600 + 34 * 60), weeklyResetAt: now.addingTimeInterval(4 * 86_400 + 17 * 3600),
                           sessionRemainingPercent: 89, weeklyRemainingPercent: 41, weeklyWindowSeconds: 604_800,
                           models: codexGrants, isAvailable: true, statusNote: "Demo data",
-                          account: AccountInfo(plan: "Plus", email: nil), observedAt: now)
+                          account: AccountInfo(plan: "Plus", email: "alex.dev@example.com"), observedAt: now)
         ]
     }
 }
@@ -84,6 +84,7 @@ enum PreviewFixtures {
             isAvailable: true,
             statusNote: cached ? "snapshot" : AntigravityUsage.cliSourceNote,
             isStale: cached,
+            account: AccountInfo(plan: "Google AI Pro", email: "alex@gmail.com", id: "alex@gmail.com"),
             observedAt: cached ? now.addingTimeInterval(-3600) : now
         )
     }
@@ -130,9 +131,11 @@ enum PreviewFixtures {
     }
 
     /// The real popover with a fixed size, for previews (AppKit sizes it in the app).
-    static func panel(_ store: UsageStore, capture: ClaudeLocalCaptureState = .ready) -> some View {
+    static func panel(_ store: UsageStore, capture: ClaudeLocalCaptureState = .ready,
+                      hideEmail: Bool? = nil) -> some View {
         PopoverView(store: store, onDismiss: {}, onContentHeightChange: { _ in },
                     settings: settings(capture: capture))
+            .environment(\.hideAccountEmailOverride, hideEmail)
             .frame(width: PopoverMetrics.width, height: 620)
     }
 }
@@ -150,12 +153,15 @@ enum PreviewRenderer {
 
         // The real popover, quota face. Its height is whatever it reports, as in the app.
         if wanted("panel") {
-            for dark in [true, false] {
-                var height: CGFloat = 0
-                let view = PopoverView(store: store, onDismiss: {}, onContentHeightChange: { height = $0 },
-                                       settings: PreviewFixtures.settings())
-                snapshot(view, dark: dark, to: directory.appendingPathComponent("panel-\(dark ? "dark" : "light").png"),
-                         measuredHeight: { height })
+            for (suffix, hideEmail) in [("panel", false), ("panel-hidden-email", true)] where wanted(suffix) {
+                for dark in [true, false] {
+                    var height: CGFloat = 0
+                    let view = PopoverView(store: store, onDismiss: {}, onContentHeightChange: { height = $0 },
+                                           settings: PreviewFixtures.settings())
+                        .environment(\.hideAccountEmailOverride, hideEmail)
+                    snapshot(view, dark: dark, to: directory.appendingPathComponent("\(suffix)-\(dark ? "dark" : "light").png"),
+                             measuredHeight: { height })
+                }
             }
         }
         // The settings face (the back of the card).

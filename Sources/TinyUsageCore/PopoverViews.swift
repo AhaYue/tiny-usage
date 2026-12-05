@@ -11,6 +11,10 @@ struct PopoverView: View {
     /// view, and AppKit keeps owning the login item, the hook and the quit.
     let settings: PopoverSettings
     @AppStorage(AppLanguage.defaultsKey) private var language = AppLanguage.system
+    @AppStorage(AccountEmailPrivacy.defaultsKey) private var hideAccountEmail = false
+    @Environment(\.hideAccountEmailOverride) private var hideAccountEmailOverride
+
+    private var isEmailHidden: Bool { hideAccountEmailOverride ?? hideAccountEmail }
 
     /// Which face is up. The settings live on the back of the same card — flipping to them keeps
     /// the popover one surface instead of dropping a second window on top of it.
@@ -171,7 +175,7 @@ struct PopoverView: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(down) { svc in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(L("\(svc.titleWithAccount): couldn't get the latest data"))
+                        Text(L("\(svc.titleWithAccount(hideEmail: isEmailHidden)): couldn't get the latest data"))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Color.primary.opacity(0.7))
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1096,12 +1100,19 @@ struct ProviderPanel: View {
         let f = DateFormatter(); f.dateFormat = "HH:mm"; return f
     }()
 
-    /// The login's e-mail, raised by a click on the plan and gone again on its own.
-    @State private var accountShown = ProcessInfo.processInfo.environment["TINY_USAGE_DEMO_ACCOUNT"] != nil
-    @State private var hideAccount: Task<Void, Never>?
+    /// Shared across every card so one click masks or reveals all account e-mails together.
+    @AppStorage(AccountEmailPrivacy.defaultsKey) private var hideAccountEmail = false
+    @Environment(\.hideAccountEmailOverride) private var hideAccountEmailOverride
+
+    private var isEmailHidden: Bool { hideAccountEmailOverride ?? hideAccountEmail }
+
+    private var trimmedEmail: String? {
+        guard let raw = panel.email?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        return raw
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
+        VStack(alignment: .leading, spacing: trimmedEmail == nil ? 15 : 11) {
             header
             VStack(alignment: .leading, spacing: 7) {
                 if panel.session != nil || panel.showsAllWindows {
@@ -1122,22 +1133,6 @@ struct ProviderPanel: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(quotaStatusColor(0))
                 }
-            }
-        }
-        .overlay(alignment: .topLeading) {
-            // Just the address, just under the plan it came from, over whatever sits there.
-            if accountShown, let email = panel.email {
-                Text(email)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.primary.opacity(0.75))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(.regularMaterial))
-                    .overlay(Capsule().stroke(Color.primary.opacity(0.1), lineWidth: 1))
-                    .padding(.top, 28).padding(.leading, 6)
-                    .onTapGesture { setAccountShown(false) }
-                    .transition(.opacity)
             }
         }
     }
@@ -1162,56 +1157,85 @@ struct ProviderPanel: View {
 
 
     /// The name with its plan beside it in a quieter tone — "Claude Team", as Claude's own usage page
-    /// writes it — then the reset clock over the countdown and the number. The plan is the way to the
-    /// login: a click shows the e-mail the card reads, just under it.
+    /// writes it — followed by the account e-mail row when available, with an eye button to mask it.
     private var header: some View {
-        HStack(alignment: .top, spacing: 8) {
-            HStack(spacing: 4) {
-                BrandIconView(iconName: panel.iconName, size: 13)
-                    .foregroundStyle(Color.primary.opacity(0.9))
-                    .frame(width: 13, height: 13)
-                    .padding(.trailing, 2)
-                Text(panel.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .help(sourceHelp)
-                    .foregroundStyle(Color.primary.opacity(0.9))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                if let plan = panel.plan {
-                    let label = Text(plan)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.primary.opacity(0.42))
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .top, spacing: 8) {
+                HStack(spacing: 4) {
+                    BrandIconView(iconName: panel.iconName, size: 13)
+                        .foregroundStyle(Color.primary.opacity(0.9))
+                        .frame(width: 13, height: 13)
+                        .padding(.trailing, 2)
+                    Text(panel.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .help(sourceHelp)
+                        .foregroundStyle(Color.primary.opacity(0.9))
                         .lineLimit(1)
-                        .fixedSize()
-                    if panel.email != nil {
-                        Button { setAccountShown(!accountShown) } label: { label }
-                            .buttonStyle(.plain)
-                            .pointingHandCursor()
-                    } else {
-                        label
+                        .minimumScaleFactor(0.8)
+                    if let plan = panel.plan {
+                        Text(plan)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color.primary.opacity(0.42))
+                            .lineLimit(1)
+                            .fixedSize()
                     }
                 }
+                .layoutPriority(1)
+                Spacer(minLength: 0)
             }
-            // Every point left of the clock goes to the name before the spacer takes any: shared
-            // evenly, the spacer took half and cut "Claude" to "Clau…".
-            .layoutPriority(1)
-            // No minimum: the row's own spacing already parts the name from the clock, and the
-            // six points it held are what "Claude Team" was short of.
-            Spacer(minLength: 0)
+            if let email = trimmedEmail {
+                emailRow(email)
+            }
         }
     }
 
-    private func setAccountShown(_ shown: Bool) {
-        hideAccount?.cancel()
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { accountShown = shown }
-        guard shown else { return }
-        hideAccount = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2.5))
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.2)) { accountShown = false }
+    private func emailRow(_ email: String) -> some View {
+        let hidden = isEmailHidden
+        let displayed = AccountEmailPrivacy.displayText(for: email, hidden: hidden)
+        let toggleLabel = hidden ? L("Show account email") : L("Hide account email")
+        return HStack(spacing: 6) {
+            if hidden {
+                Text(displayed)
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(Color.primary.opacity(0.42))
+                    .lineLimit(1)
+            } else {
+                Text(displayed)
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(Color.primary.opacity(0.42))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(email)
+            }
+            Spacer(minLength: 4)
+            Button {
+                hideAccountEmail.toggle()
+            } label: {
+                Image(systemName: hidden ? "eye.slash" : "eye")
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(Color.primary.opacity(0.42))
+                    .frame(width: 18, height: 16, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointingHandCursor()
+            .help(toggleLabel)
+            .accessibilityLabel(toggleLabel)
         }
+        .padding(.leading, 19)
     }
 
+}
+
+private struct HideAccountEmailOverrideKey: EnvironmentKey {
+    static let defaultValue: Bool? = nil
+}
+
+extension EnvironmentValues {
+    var hideAccountEmailOverride: Bool? {
+        get { self[HideAccountEmailOverrideKey.self] }
+        set { self[HideAccountEmailOverrideKey.self] = newValue }
+    }
 }
 
 
@@ -1348,12 +1372,16 @@ struct SetupCard: View {
     let settings: PopoverSettings
     var recovery: ClaudeUsageHelp? = nil
     var refreshing = false
+    @AppStorage(AccountEmailPrivacy.defaultsKey) private var hideAccountEmail = false
+    @Environment(\.hideAccountEmailOverride) private var hideAccountEmailOverride
+
+    private var isEmailHidden: Bool { hideAccountEmailOverride ?? hideAccountEmail }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 BrandIconView(iconName: service.iconName, size: 16)
-                Text(service.titleWithAccount)
+                Text(service.titleWithAccount(hideEmail: isEmailHidden))
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
                 if refreshing {

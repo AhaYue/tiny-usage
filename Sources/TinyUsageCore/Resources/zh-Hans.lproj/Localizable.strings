@@ -35,6 +35,8 @@
 "No Claude or Codex usage data yet" = "暂无 Claude 或 Codex 用量数据";
 "%@: couldn't get the latest data" = "%@：无法获取最新数据";
 "popover.unavailable.dismiss" = "收起提示";
+"Show account email" = "显示账号邮箱";
+"Hide account email" = "隐藏账号邮箱";
 "Waiting for Codex local usage to update." = "等待 Codex 本地用量更新。";
 
 /* Claude guidance and authorization */

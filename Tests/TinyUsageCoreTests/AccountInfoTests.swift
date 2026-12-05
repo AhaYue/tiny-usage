@@ -98,4 +98,19 @@ final class AccountInfoTests: XCTestCase {
                                      models: [], isAvailable: true, statusNote: nil)
                         .withAccount(AccountInfo(email: "me@gmail.com")).titleWithAccount, "Codex (me@gmail.com)")
     }
+
+    func testAccountEmailPrivacyMasksEmailWhenHidden() {
+        XCTAssertEqual(AccountEmailPrivacy.displayText(for: "me@gmail.com", hidden: false), "me@gmail.com")
+        XCTAssertEqual(AccountEmailPrivacy.displayText(for: "me@gmail.com", hidden: true), "****")
+
+        let card = ServiceStatus(name: "Codex", iconName: "codex", sessionResetAt: nil, weeklyResetAt: nil,
+                                 models: [], isAvailable: true, statusNote: nil,
+                                 account: AccountInfo(plan: "Plus", email: "me@gmail.com"))
+        XCTAssertEqual(card.titleWithAccount(hideEmail: false), "Codex (me@gmail.com)")
+        XCTAssertEqual(card.titleWithAccount(hideEmail: true), "Codex (****)")
+
+        let noEmail = ServiceStatus(name: "OpenCode Go", iconName: "opencode", sessionResetAt: nil, weeklyResetAt: nil,
+                                    models: [], isAvailable: true, statusNote: nil)
+        XCTAssertEqual(noEmail.titleWithAccount(hideEmail: true), "OpenCode Go")
+    }
 }

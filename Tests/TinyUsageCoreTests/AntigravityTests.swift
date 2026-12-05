@@ -302,4 +302,40 @@ final class AntigravityTests: XCTestCase {
         XCTAssertEqual(restored.models[0].window, .session)
         XCTAssertEqual(restored.models[1].window, .weekly)
     }
+
+    func testCLILogEmailExtractionAndPlanPreservation() async throws {
+        let log = """
+        W1204 11:28:25.704027 53 cache.go:269] Cache(userInfo): Singleflight refresh failed
+        I1204 11:28:25.752242  1 server_oauth.go:221] applyAuthResult: email=first@example.com, authMethod=consumer, quotaProject=
+        I1204 11:28:26.100000  1 server_oauth.go:221] applyAuthResult: email=dev@example.com, authMethod=consumer, quotaProject=
+        """
+        XCTAssertEqual(AntigravityCLIUsage.parseLogEmail(log), "dev@example.com")
+        XCTAssertNil(AntigravityCLIUsage.parseLogEmail("applyAuthResult: email=, authMethod=consumer"))
+        XCTAssertNil(AntigravityCLIUsage.parseLogEmail("no auth line here"))
+
+        let report = Data("""
+        {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+          {"name":"Gemini Models","buckets":[
+            {"id":"gemini-5h","window":"5h","remaining_fraction":0.85,"reset_time":"2099-01-01T00:00:00Z"}
+          ]}
+        ]}}}
+        """.utf8)
+        let cli = AntigravityCLIUsage(
+            locateBinary: { "/fake/agy" },
+            runVersion: { _, _ in Data("1.5.21\n".utf8) },
+            runUsageWithLog: { _, _ in .init(stdout: report, log: log) }
+        )
+        let rawReading = await cli.read(home: URL(fileURLWithPath: "/tmp"))
+        let reading = try XCTUnwrap(rawReading)
+        XCTAssertEqual(reading.account, AccountInfo(plan: nil, email: "dev@example.com", id: "dev@example.com"))
+
+        // Same e-mail keeps the plan previously captured via Antigravity.app RPC; different e-mail does not.
+        let cached = AccountInfo(plan: "Google AI Pro", email: "dev@example.com", id: "dev@example.com")
+        let mergedSame = LiveUsageDataSource.mergeAntigravityAccount(current: reading.account, previous: cached)
+        XCTAssertEqual(mergedSame, cached)
+
+        let otherUser = AccountInfo(plan: nil, email: "other@example.com", id: "other@example.com")
+        let mergedOther = LiveUsageDataSource.mergeAntigravityAccount(current: otherUser, previous: cached)
+        XCTAssertEqual(mergedOther, otherUser)
+    }
 }

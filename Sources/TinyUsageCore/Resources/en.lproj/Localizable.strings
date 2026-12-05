@@ -35,6 +35,8 @@
 "No Claude or Codex usage data yet" = "No Claude or Codex usage data yet";
 "%@: couldn't get the latest data" = "%@: couldn't get the latest data";
 "popover.unavailable.dismiss" = "Dismiss";
+"Show account email" = "Show account email";
+"Hide account email" = "Hide account email";
 "Waiting for Codex local usage to update." = "Waiting for Codex local usage to update.";
 
 /* Claude guidance and authorization */

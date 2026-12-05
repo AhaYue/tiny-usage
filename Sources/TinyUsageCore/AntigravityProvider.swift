@@ -447,6 +447,11 @@ actor AntigravityCLIUsage {
         let modifiedAt: Date?
     }
 
+    struct UsageReportResult: Sendable {
+        let stdout: Data
+        let log: String?
+    }
+
     static let shared = AntigravityCLIUsage()
     static let minimumPrintUsageVersion = Version(major: 1, minor: 1, patch: 11)
 
@@ -456,16 +461,30 @@ actor AntigravityCLIUsage {
 
     private let locateBinary: @Sendable () -> String?
     private let runVersion: @Sendable (String, URL) async -> Data?
-    private let runUsage: @Sendable (String, URL) async -> Data?
+    private let runUsageWithLog: @Sendable (String, URL) async -> UsageReportResult?
 
     init(
         locateBinary: @escaping @Sendable () -> String? = { AntigravityCLIUsage.locateExecutable() },
         runVersion: @escaping @Sendable (String, URL) async -> Data? = AntigravityCLIUsage.readVersion,
-        runUsage: @escaping @Sendable (String, URL) async -> Data? = AntigravityCLIUsage.readUsageReport
+        runUsageWithLog: @escaping @Sendable (String, URL) async -> UsageReportResult? = AntigravityCLIUsage.readUsageReportWithLog
     ) {
         self.locateBinary = locateBinary
         self.runVersion = runVersion
-        self.runUsage = runUsage
+        self.runUsageWithLog = runUsageWithLog
+    }
+
+    init(
+        locateBinary: @escaping @Sendable () -> String? = { AntigravityCLIUsage.locateExecutable() },
+        runVersion: @escaping @Sendable (String, URL) async -> Data? = AntigravityCLIUsage.readVersion,
+        runUsage: @escaping @Sendable (String, URL) async -> Data?
+    ) {
+        self.init(
+            locateBinary: locateBinary,
+            runVersion: runVersion,
+            runUsageWithLog: { binary, home in
+                await runUsage(binary, home).map { UsageReportResult(stdout: $0, log: nil) }
+            }
+        )
     }
 
     func read(home: URL = LiveUsageDataSource.userHome, now: Date = Date(), force: Bool = false) async -> AntigravityUsage.Reading? {
@@ -478,8 +497,11 @@ actor AntigravityCLIUsage {
         lastAttemptedAt = now
         guard let binary = locateBinary() else { return nil }
         guard await supportsPrintUsage(binary: binary, home: home), !Task.isCancelled else { return nil }
-        guard let bytes = await runUsage(binary, home), !Task.isCancelled,
-              let reading = Self.parseCLIReport(bytes, now: Date()) else { return nil }
+        guard let result = await runUsageWithLog(binary, home), !Task.isCancelled,
+              var reading = Self.parseCLIReport(result.stdout, now: Date()) else { return nil }
+        if let email = result.log.flatMap(Self.parseLogEmail) {
+            reading = reading.withAccount(AccountInfo(plan: nil, email: email, id: email))
+        }
         cachedReading = reading
         return reading
     }
@@ -613,11 +635,59 @@ actor AntigravityCLIUsage {
         )
     }
 
-    static func readUsageReport(executable: String, home: URL) async -> Data? {
+    /// Extract the signed-in e-mail logged by `agy` during `/usage` (`applyAuthResult: email=...`).
+    static func parseLogEmail(_ log: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: #"applyAuthResult:[^\n]*\bemail=([^\s,;]+)"#) else {
+            return nil
+        }
+        let range = NSRange(log.startIndex..., in: log)
+        let matches = regex.matches(in: log, range: range)
+        for match in matches.reversed() {
+            guard let emailRange = Range(match.range(at: 1), in: log) else { continue }
+            let candidate = log[emailRange].trimmingCharacters(in: .whitespacesAndNewlines)
+            if candidate.contains("@"), !candidate.hasPrefix("@"), !candidate.hasSuffix("@") {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    static func readUsageReportWithLog(executable: String, home: URL) async -> UsageReportResult? {
         let env = baseEnvironment(home: home)
+        let manager = FileManager.default
+        let logDirectory = manager.temporaryDirectory.appendingPathComponent("tiny-usage-agy-log-\(UUID().uuidString)")
+        let logFile = logDirectory.appendingPathComponent("cli.log")
+        let canUseLogFile = (try? manager.createDirectory(at: logDirectory, withIntermediateDirectories: false,
+                                                          attributes: [.posixPermissions: 0o700])) != nil
+        defer { if canUseLogFile { try? manager.removeItem(at: logDirectory) } }
+
         // Run inside an empty private directory with failing `open`/`xdg-open` stubs prepended to
         // PATH and wired to BROWSER so an unauthenticated `agy` cannot pop a browser login window,
         // load workspace MCP configs, or trigger CLI auto-updates.
+        if canUseLogFile {
+            let stdout = await AntigravitySubprocess.run(
+                executable: executable,
+                arguments: ["-p", "/usage", "--output-format", "json", "--log-file", logFile.path],
+                environment: env,
+                timeout: .seconds(25),
+                blockBrowserLaunchers: true
+            )
+            if let stdout {
+                let log = (try? Data(contentsOf: logFile)).map { String(decoding: $0, as: UTF8.self) }
+                return UsageReportResult(stdout: stdout, log: log)
+            }
+            // If `--log-file` was created, agy accepted the flag and failed for another reason; don't run twice.
+            if manager.fileExists(atPath: logFile.path) {
+                return nil
+            }
+        }
+
+        guard let stdout = await readUsageReport(executable: executable, home: home) else { return nil }
+        return UsageReportResult(stdout: stdout, log: nil)
+    }
+
+    static func readUsageReport(executable: String, home: URL) async -> Data? {
+        let env = baseEnvironment(home: home)
         return await AntigravitySubprocess.run(
             executable: executable,
             arguments: ["-p", "/usage", "--output-format", "json"],
@@ -763,11 +833,28 @@ extension LiveUsageDataSource {
               AntigravityConfiguration.currentRevision == revision else { return nil }
 
         if let reading {
-            let status = antigravityServiceStatus(from: reading)
+            let previousAccount = loadSnapshot(for: AntigravityConfiguration.name,
+                                               iconName: AntigravityConfiguration.iconName)?.account
+            let mergedAccount = Self.mergeAntigravityAccount(current: reading.account, previous: previousAccount)
+            let status = antigravityServiceStatus(from: reading.withAccount(mergedAccount))
             saveSnapshot(status)
             return status
         }
         return antigravityFallback()
+    }
+
+    /// Keep a previously captured plan name (from Antigravity.app RPC) when a later `agy` CLI read
+    /// reports the same e-mail without a plan.
+    static func mergeAntigravityAccount(current: AccountInfo?, previous: AccountInfo?) -> AccountInfo? {
+        guard var current else { return nil }
+        if current.plan == nil,
+           let email = current.email,
+           let previous,
+           previous.email == email,
+           let previousPlan = previous.plan {
+            current.plan = previousPlan
+        }
+        return current
     }
 
     func antigravityServiceStatus(from reading: AntigravityUsage.Reading) -> ServiceStatus {
