@@ -6,6 +6,26 @@
     <description>Tiny Usage update feed</description>
     <language>en</language>
     <item>
+      <title>Tiny Usage 1.4.1</title>
+      <sparkle:version>1004001</sparkle:version>
+      <sparkle:shortVersionString>1.4.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <pubDate>Sat, 05 Dec 2026 08:37:17 +0000</pubDate>
+      <description xml:lang="en"><![CDATA[
+<ul>
+<li>Show each service’s account email directly beneath its header, with an eye button that masks or reveals all account emails together as `****` for screen sharing (also applied to unavailable banners and setup cards).</li>
+<li>Extract the signed-in email from `agy` CLI logs when Antigravity falls back to `agy -p /usage`, and preserve the previously captured plan name when the CLI reports the same email.</li>
+</ul>
+      ]]></description>
+      <description xml:lang="zh-Hans"><![CDATA[
+<ul>
+<li>在卡片标题下方直接展示账号邮箱，并新增全局同步的眼睛按钮一键遮罩或显示全部邮箱（`****`），方便录屏或截图隐私保护（同样作用于不可用提示条与引导卡片）。</li>
+<li>Antigravity 回退到 `agy -p /usage` 时从 CLI 日志识别当前登录邮箱，并在同一邮箱下保留此前从桌面端 RPC 获取到的套餐名称。</li>
+</ul>
+      ]]></description>
+      <enclosure url="https://github.com/AhaYue/tiny-usage/releases/download/v1.4.1/TinyUsage-1.4.1.zip" sparkle:edSignature="l0yOekDFFoCcK9bzU1Q1Vy06c5s6diKXOSVQD4QTToxUXAHCB7qmAVryJvleRXMlJQT4LsxlIOlDuoux0HIJBw==" length="1644568" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Tiny Usage 1.4.0</title>
       <sparkle:version>1004000</sparkle:version>
       <sparkle:shortVersionString>1.4.0</sparkle:shortVersionString>
