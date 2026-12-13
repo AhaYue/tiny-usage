@@ -10,6 +10,8 @@ struct PopoverView: View {
     /// Everything the settings side needs. Passed in rather than reached for: the view stays a
     /// view, and AppKit keeps owning the login item, the hook and the quit.
     let settings: PopoverSettings
+    /// Version shown at the bottom-right corner of the main panel; injectable for previews.
+    var appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
     @AppStorage(AppLanguage.defaultsKey) private var language = AppLanguage.system
     @AppStorage(AccountEmailPrivacy.defaultsKey) private var hideAccountEmail = false
     @Environment(\.hideAccountEmailOverride) private var hideAccountEmailOverride
@@ -21,7 +23,8 @@ struct PopoverView: View {
     @State private var showingSettings = false
     /// Each face's natural height. The panel takes the height of the face that's up, so the
     /// settings are never clipped under a short quota face nor padded out under a tall one.
-    @State private var quotaHeight: CGFloat = 0
+    @State private var quotaContentHeight: CGFloat = 0
+    @State private var footerHeight: CGFloat = 0
     @State private var settingsHeight: CGFloat = 0
     /// The panel stops at the screen's height; when cards run past it, the bottom edge fades so the
     /// rest reads as "scroll for more" rather than as the end of the list.
@@ -82,32 +85,56 @@ struct PopoverView: View {
     }
 
     private func reportHeight() {
-        onContentHeightChange(showingSettings ? settingsHeight : quotaHeight)
+        onContentHeightChange(showingSettings ? settingsHeight : quotaContentHeight + footerHeight)
     }
 
     @ViewBuilder
     private func quotaFace(now: Date) -> some View {
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        BrandingHeader(onGear: { flip() }, refreshing: store.isRefreshing || !store.refreshingAgy.isEmpty,
-                                       onRefresh: settings.refresh,
-                                       updatedAt: store.services.compactMap(\.observedAt).max(), now: now)
-                        notificationBanner
-                        contentView(now: now)
-                    }
-                    .padding(.vertical, PopoverMetrics.faceVerticalPadding)
-                    .measuringHeight { quotaHeight = $0; reportHeight() }
+        VStack(spacing: 0) {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    BrandingHeader(onGear: { flip() }, refreshing: store.isRefreshing || !store.refreshingAgy.isEmpty,
+                                   onRefresh: settings.refresh,
+                                   updatedAt: store.services.compactMap(\.observedAt).max(), now: now)
+                    notificationBanner
+                    contentView(now: now)
                 }
-                .modifier(MoreBelowTracker(moreBelow: $moreBelow))
-                .mask {
-                    VStack(spacing: 0) {
-                        Color.black
-                        LinearGradient(colors: [.black, .black.opacity(moreBelow ? 0 : 1)],
-                                       startPoint: .top, endPoint: .bottom)
-                            .frame(height: 36)
-                    }
-                    .animation(.easeOut(duration: 0.2), value: moreBelow)
+                .padding(.top, PopoverMetrics.faceVerticalPadding)
+                .measuringHeight { quotaContentHeight = $0; reportHeight() }
+            }
+            .modifier(MoreBelowTracker(moreBelow: $moreBelow))
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .black.opacity(moreBelow ? 0 : 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 36)
                 }
+                .animation(.easeOut(duration: 0.2), value: moreBelow)
+            }
+
+            versionFooter
+                .measuringHeight { footerHeight = $0; reportHeight() }
+        }
+    }
+
+    private var versionFooter: some View {
+        HStack {
+            Spacer(minLength: 0)
+            Button(action: settings.about) {
+                Text("v\(appVersion)")
+                    .font(.system(size: 10.5, weight: .regular).monospacedDigit())
+                    .foregroundStyle(Color.primary.opacity(0.42))
+                    .lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            .pointingHandCursor()
+            .help(L("About"))
+            .accessibilityLabel(L("Version \(appVersion)"))
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 2)
+        .padding(.bottom, 8)
     }
 
     private static func supported(_ service: ServiceStatus) -> Bool {
@@ -158,7 +185,7 @@ struct PopoverView: View {
                 }
             }
             .padding([.top, .horizontal], PopoverMetrics.cardInset)
-            .padding(.bottom, PopoverMetrics.cardInset - PopoverMetrics.faceVerticalPadding)
+            .padding(.bottom, 5)
         } else if store.isRefreshing {
             ProgressView()
                 .controlSize(.small)
@@ -371,7 +398,7 @@ struct SettingsFace: View {
             .modifier(PopoverCardSurface())
             // Same insets as the quota cards (contentView), so the card edges line up across faces.
             .padding([.top, .horizontal], PopoverMetrics.cardInset)
-            .padding(.bottom, PopoverMetrics.cardInset - PopoverMetrics.faceVerticalPadding)
+            .padding(.bottom, 5)
         }
         .padding(.vertical, PopoverMetrics.faceVerticalPadding)
         .onAppear(perform: reload)

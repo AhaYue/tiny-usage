@@ -17,7 +17,7 @@ version="${VERSION:-$(git -C "$project" describe --tags --abbrev=0 --match 'v*' 
 version="${version#v}"
 build_number="$(bash "$project/scripts/build_number.sh" "$version")"
 # Sparkle feed and the public half of the update-signing key. Prerelease/custom versions
-# (e.g. 1.4.1--ayue-self) leave the feed empty by default so they never check the public
+# (e.g. 1.4.1-personal) leave the feed empty by default so they never check the public
 # appcast or get overwritten by official releases. Set FEED_URL explicitly to override.
 default_feed_url="https://raw.githubusercontent.com/AhaYue/tiny-usage/main/appcast.xml"
 if [[ "$version" == *-* ]]; then

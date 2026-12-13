@@ -3,7 +3,7 @@ name: Release
 # Push a tag like v0.2.0 → test, build, Sparkle-sign, add the item to appcast.xml on main,
 # and publish a GitHub Release with the zip (for in-app updates) and the dmg (first install).
 #
-# Push a suffixed tag like v1.4.1--ayue-self → test, build with auto-updates disabled, and
+# Push a suffixed tag like v1.4.1-personal → test, build with auto-updates disabled, and
 # publish a GitHub Pre-release with only versioned assets (never touches Latest or appcast.xml).
 #
 # Run it by hand (Actions → Release → Run workflow) for a dry run: it tests, builds and packages,
