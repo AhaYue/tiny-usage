@@ -35,6 +35,18 @@ import SwiftUI
 #Preview("Antigravity · 缓存用量") {
     PreviewFixtures.panel(PreviewFixtures.store([PreviewFixtures.antigravity(cached: true)]))
 }
+#Preview("Antigravity · 双账号") {
+    PreviewFixtures.panel(PreviewFixtures.agyAccounts())
+}
+#Preview("Antigravity · 未核实账号") {
+    PreviewFixtures.panel(PreviewFixtures.agyAccounts(unverified: true), hideEmail: true)
+}
+#Preview("设置 · Antigravity 双账号") {
+    ScrollView {
+        SettingsFace(settings: PreviewFixtures.settings(), language: .constant(AppLanguage.current),
+                     accounts: PreviewFixtures.agyAccounts().orderedAntigravityAccounts, onBack: {})
+    }.frame(width: PopoverMetrics.width, height: 620).background(PopoverBackdrop())
+}
 #Preview("面板 · OpenCode Go") {
     PreviewFixtures.panel(PreviewFixtures.store(DemoData.services() + [PreviewFixtures.openCodeGo()]))
 }

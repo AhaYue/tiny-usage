@@ -30,6 +30,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         super.init()
     }
     private let store: UsageStore
+    private var agySignIn: Task<Void, Never>?
     private var statusItem: NSStatusItem?
     private var panel: QuotaPanel?
     private var timer: Timer?
@@ -64,6 +65,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem = item
         store.$services.receive(on: RunLoop.main).sink { [weak self] _ in self?.renderTitle() }.store(in: &subscribers)
+        store.$currentAgyEmail.removeDuplicates().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.renderTitle() }.store(in: &subscribers)
         NSApp.publisher(for: \.effectiveAppearance).receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.renderTitle() }.store(in: &subscribers)
         // The button's own appearance follows the menu bar, which can differ from the app's (a dark
@@ -76,6 +79,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         wireClaudeHookIfNeeded()
         if !demo { updater = AppUpdater() }
         if !demo, RefreshMode.current != .manual { lastAutoRefresh = Date(); store.refresh() }
+        if !demo, RefreshMode.current == .manual { store.checkCurrentAgy() }
         startTimer()
         let center = NSWorkspace.shared.notificationCenter
         workspaceObservers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
@@ -150,6 +154,63 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         UserDefaults.standard.set(true, forKey: Self.didAuthorizeKey)
         store.refresh(userInitiated: true, force: true)
+    }
+
+    private func connectAgy() {
+        guard !demo, AntigravityConfiguration.isEnabled else { return }
+        if let agySignIn { agySignIn.cancel(); return }
+        hidePanel()
+        NSApp.activate(ignoringOtherApps: true)
+        let title = L("Add Antigravity account")
+        let prompt = NSAlert()
+        prompt.messageText = title
+        prompt.informativeText = L("Sign in once per account, including your current one. agy saves each login in a private local file. Only these accounts appear in Tiny Usage. Your usual agy login stays separate.")
+        prompt.addButton(withTitle: L("Continue in browser"))
+        prompt.addButton(withTitle: L("Cancel")).keyEquivalent = "\u{1b}"
+        guard prompt.runModal() == .alertFirstButtonReturn else { showPanel(); return }
+        store.connectingAgy = true
+        agySignIn = Task {
+            defer {
+                store.connectingAgy = false
+                agySignIn = nil
+                showPanel()
+            }
+            do {
+                guard let query = AntigravityQuery.installed() else { throw AntigravityQuery.Failure.unsupported }
+                _ = try await query.connect()
+                store.antigravityConfigurationChanged()
+            } catch {
+                guard !Task.isCancelled else { return }
+                let detail: String = switch error as? AntigravityQuery.Failure {
+                case .unsupported: L("Install agy 1.5.28 or later to add an account.")
+                case .isolation: L("Couldn't verify that the private agy profile is signed out. Try again.")
+                case .storage: L("agy didn't confirm the private login folder. Sign-in stopped.")
+                case .duplicate: L("This account is already connected. Choose a different Google account.")
+                default: L("Couldn't verify the separate sign-in. Please try again.")
+                }
+                NSApp.activate(ignoringOtherApps: true)
+                alert(title, detail)
+            }
+        }
+    }
+
+    private func disconnectAgy(_ account: AntigravityAccount) {
+        guard !demo, store.antigravityAccounts.contains(account) else { return }
+        hidePanel()
+        NSApp.activate(ignoringOtherApps: true)
+        let prompt = NSAlert()
+        prompt.messageText = L("Disconnect account")
+        let email = AccountEmailPrivacy.displayText(for: account.email,
+            hidden: UserDefaults.standard.bool(forKey: AccountEmailPrivacy.defaultsKey))
+        prompt.informativeText = email + "\n" + L("Delete this login and its cached usage from Tiny Usage? Other apps stay signed in.")
+        prompt.addButton(withTitle: L("Disconnect")).hasDestructiveAction = true
+        prompt.addButton(withTitle: L("Cancel")).keyEquivalent = "\u{1b}"
+        guard prompt.runModal() == .alertFirstButtonReturn else { showPanel(); return }
+        Task {
+            do { try await store.disconnectAgy(account) }
+            catch { alert(prompt.messageText, error.localizedDescription) }
+            showPanel()
+        }
     }
 
     private func configureOpenCodeGo() {
@@ -237,6 +298,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     public func applicationWillTerminate(_ notification: Notification) {
+        agySignIn?.cancel()
         timer?.invalidate()
         removeMonitors()
         workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
@@ -244,7 +306,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func renderTitle() {
         guard let button = statusItem?.button else { return }
-        let selected = MenuBarProvider.selectedServices(from: store.services, selection: MenuBarProvider.selection())
+        let selected = MenuBarProvider.selectedServices(from: store.menuBarServices, selection: MenuBarProvider.selection())
         var services = selected.sortedByDisplayOrder()
         // Bound width on crowded menu bars; the tooltip still lists every selected account.
         let budget = max(100, (button.window?.screen?.auxiliaryTopRightArea?.width
@@ -280,6 +342,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if panel?.isVisible == true { hidePanel() } else { showPanel() }
     }
     private func showPanel() {
+        if !demo { store.checkCurrentAgy() }
         if panel?.isVisible == true { panel?.makeKey(); return }
         let panel = QuotaPanel(contentRect: NSRect(x: 0, y: 0, width: PopoverMetrics.width, height: 500),
                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -365,6 +428,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 AntigravityConfiguration.setEnabled(on)
                 self.store.antigravityConfigurationChanged()
             },
+            connectAgy: { [weak self] in self?.connectAgy() },
+            disconnectAgy: { [weak self] in self?.disconnectAgy($0) },
             configureOpenCodeGo: { [weak self] in self?.configureOpenCodeGo() },
             openDataFolder: {
                 try? FileManager.default.createDirectory(at: LiveUsageDataSource.supportDirectory, withIntermediateDirectories: true)

@@ -177,6 +177,24 @@
 "Couldn't remove the OpenCode Go key" = "Couldn't remove the OpenCode Go key";
 
 /* Antigravity */
+"agy didn't confirm the private login folder. Sign-in stopped." = "agy didn't confirm the private login folder. Sign-in stopped.";
+"Each account refreshes separately." = "Each account refreshes separately.";
+"Disconnect account" = "Disconnect account";
+"Cancel sign-in" = "Cancel sign-in";
+"Add Antigravity account" = "Add Antigravity account";
+"Complete sign-in in your browser." = "Complete sign-in in your browser.";
+"Sign in separately to check quotas." = "Sign in separately to check quotas.";
+"Current in agy" = "Current in agy";
+"Refresh account" = "Refresh account";
+"Account unverified. Reconnect in Settings." = "Account unverified. Reconnect in Settings.";
+"Couldn't refresh this account." = "Couldn't refresh this account.";
+"Sign in once per account, including your current one. agy saves each login in a private local file. Only these accounts appear in Tiny Usage. Your usual agy login stays separate." = "Sign in once per account, including your current one. agy saves each login in a private local file. Only these accounts appear in Tiny Usage. Your usual agy login stays separate.";
+"Continue in browser" = "Continue in browser";
+"Install agy 1.5.28 or later to add an account." = "Install agy 1.5.28 or later to add an account.";
+"Couldn't verify that the private agy profile is signed out. Try again." = "Couldn't verify that the private agy profile is signed out. Try again.";
+"This account is already connected. Choose a different Google account." = "This account is already connected. Choose a different Google account.";
+"Couldn't verify the separate sign-in. Please try again." = "Couldn't verify the separate sign-in. Please try again.";
+"Delete this login and its cached usage from Tiny Usage? Other apps stay signed in." = "Delete this login and its cached usage from Tiny Usage? Other apps stay signed in.";
 "Reads local app or agy CLI quota." = "Reads local app or agy CLI quota.";
 "Antigravity app" = "Antigravity app";
 "Antigravity CLI" = "Antigravity CLI";

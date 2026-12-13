@@ -59,6 +59,7 @@ Use your existing Claude Code and Codex logins. Antigravity turns on automatical
 - **Menu bar**: Show quota as bars, percentages, or both side by side.
 - **Reset timing**: A tick on each quota bar shows how close it is to resetting.
 - **Details panel**: Click for exact percentages, reset countdowns, and available reset credits.
+- **Two Antigravity accounts** appear together. Refresh either one from the top right of its card.
 - **Service visibility**: Choose which services appear in the menu bar.
 - **Colors**: Choose default, subtle, or custom colors.
 - **Language**: Use English, Simplified Chinese, or your system language.
@@ -80,7 +81,9 @@ No sign-up required. Your Mac queries providers directly. Tiny Usage has no back
 - **Claude Code**: On first launch, Tiny Usage backs up your settings and connects to your existing `statusLine`. It keeps the original command running and saves only quota percentages and reset times. If data is stale, it can run `/usage` with your CLI login. Use **Settings → About → Claude status line → Disconnect** to restore the original status line and turn off automatic reconnection.
 - **Claude details (optional)**: Authorize your Claude Code or Claude Desktop login from the Claude card to see model limits and reset credits. Tiny Usage requests Keychain access after you confirm and only reads the credentials.
 - **Codex**: Uses your CLI login to query quota and reads session history from the same Codex directory, including a custom `CODEX_HOME`.
-- **Antigravity**: Zero-credential tracking. Queries the running Antigravity app’s local `language_server` RPC first, and falls back to `agy -p /usage --output-format json` in an isolated temp directory (with auto-update disabled and browser launchers blocked) when closed. Displays both Gemini and Claude + GPT 5-hour/weekly quotas. Auto-enabled on first launch when installed, and toggleable anytime in **Settings → Antigravity**.
+- **Antigravity** shows 5-hour and weekly quotas for Gemini and Claude + GPT through the desktop app’s local service or `agy -p /usage` by default.
+- **Two Antigravity accounts (optional)** require agy 1.5.28 or later. Tiny Usage checks the private login folder before sign-in, even when Terminal is signed out. Use **Settings → Add Antigravity account** once for each account, including your current one. Only added accounts appear. agy saves each login in its own private local file inside the Tiny Usage data folder. **Disconnect account** removes that separate login and its cached usage.
+- **Current in agy** follows `agy login --status`. In this mode the menu bar shows only the matching account. Opening the panel or refreshing checks again. Background refreshes update only the current account. The refresh button at the top of the panel updates both. The current account appears first, and each card runs `agy usage --json` independently without switching the terminal login. Unverified readings are discarded. Cached readings show their last update time.
 - **OpenCode Go**: Reuse the `opencode-go` API key or enter a personal key for the subscription’s workspace. Manually entered keys are stored in Keychain. See 5-hour, weekly, and monthly limits, or click **Open billing** for the workspace credit balance.
 
 </details>

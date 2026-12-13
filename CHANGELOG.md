@@ -4,6 +4,20 @@ To release: add a `## [x.y.z]` section at the top with a `### English` and a `##
 
 发布新版本时，在最上面加一节 `## [x.y.z]`，分别写 `### English` 和 `### 中文` 两个列表，再推送 `vx.y.z` 标签。这一节会成为 GitHub Release 说明，应用内更新窗口按用户语言显示对应列表。
 
+## [1.4.1--ayue-self]
+
+### English
+
+- Personal custom build based on `1.4.1`, published as a GitHub Pre-release with in-app auto-updates disabled so it stays separate from official releases and `appcast.xml`.
+- Added dual Antigravity account tracking via isolated `agy` CLI profiles (supporting both `antigravity-oauth-token-unified` in agy 1.5.30+ and the legacy token file), with per-card manual refresh and plan display recorded on sign-in.
+- Shows the account matching `agy login --status` first in the panel and Settings, keeps clean `Antigravity` card titles without `1`/`2` numbering, and prevents the menu-bar Antigravity indicator from collapsing while re-checking the active account.
+
+### 中文
+
+- 基于 `1.4.1` 的个人定制版，以 GitHub Pre-release 发布且关闭应用内自动更新，与正式版、`appcast.xml` 和 Homebrew 完全隔离。
+- 新增 Antigravity 双账号额度查看，通过隔离的 `agy` CLI 目录分别登录与查询（兼容 agy 1.5.30+ 的 `antigravity-oauth-token-unified` 与旧版凭据文件），支持卡片单独刷新并在登录时自动记录套餐名称。
+- 卡片标题统一显示为 `Antigravity`（去掉 `1`/`2` 编号），带「agy 当前账号」标签的账号自动排在前面，并修复了点击菜单栏时 Antigravity 图标先收起再弹出的闪烁问题。
+
 ## [1.4.1]
 
 ### English

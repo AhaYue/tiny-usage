@@ -16,9 +16,18 @@ app="$project/dist/Tiny Usage.app"
 version="${VERSION:-$(git -C "$project" describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo v0.1.0)}"
 version="${version#v}"
 build_number="$(bash "$project/scripts/build_number.sh" "$version")"
-# Sparkle feed and the public half of the update-signing key. FEED_URL overrides the feed for
-# local update tests only.
-feed_url="${FEED_URL:-https://raw.githubusercontent.com/AhaYue/tiny-usage/main/appcast.xml}"
+# Sparkle feed and the public half of the update-signing key. Prerelease/custom versions
+# (e.g. 1.4.1--ayue-self) leave the feed empty by default so they never check the public
+# appcast or get overwritten by official releases. Set FEED_URL explicitly to override.
+default_feed_url="https://raw.githubusercontent.com/AhaYue/tiny-usage/main/appcast.xml"
+if [[ "$version" == *-* ]]; then
+  default_feed_url=""
+fi
+feed_url="${FEED_URL-$default_feed_url}"
+auto_checks="<true/>"
+if [[ -z "$feed_url" ]]; then
+  auto_checks="<false/>"
+fi
 public_ed_key="4iKZ2HP1oEu01zXiOM0SufdNdcDtRFWZuoD94bHMVCI="
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources" "$app/Contents/Frameworks"
@@ -54,7 +63,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>$build_number</string>
 <key>SUFeedURL</key><string>$feed_url</string>
 <key>SUPublicEDKey</key><string>$public_ed_key</string>
-<key>SUEnableAutomaticChecks</key><true/>
+<key>SUEnableAutomaticChecks</key>$auto_checks
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>

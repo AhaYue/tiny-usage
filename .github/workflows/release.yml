@@ -3,6 +3,9 @@ name: Release
 # Push a tag like v0.2.0 → test, build, Sparkle-sign, add the item to appcast.xml on main,
 # and publish a GitHub Release with the zip (for in-app updates) and the dmg (first install).
 #
+# Push a suffixed tag like v1.4.1--ayue-self → test, build with auto-updates disabled, and
+# publish a GitHub Pre-release with only versioned assets (never touches Latest or appcast.xml).
+#
 # Run it by hand (Actions → Release → Run workflow) for a dry run: it tests, builds and packages,
 # keeps the zip and dmg as a workflow artifact, and publishes nothing.
 on:
@@ -38,8 +41,11 @@ jobs:
           INPUT: ${{ inputs.version }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = push ]; then VERSION="${REF#v}"; else VERSION="${INPUT#v}"; fi
+          PRERELEASE=false
+          case "$VERSION" in *-*) PRERELEASE=true ;; esac
           echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
           echo "BUILD=$(bash scripts/build_number.sh "$VERSION")" >> "$GITHUB_OUTPUT"
+          echo "PRERELEASE=$PRERELEASE" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache@v4
         with:
@@ -67,7 +73,7 @@ jobs:
             dist/*.dmg
 
       - name: Sparkle signature
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.v.outputs.PRERELEASE != 'true'
         id: sig
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
@@ -86,30 +92,43 @@ jobs:
         env:
           VERSION: ${{ steps.v.outputs.VERSION }}
         run: |
-          awk -v v="$VERSION" '$0 ~ "^## \\["v"\\]" {c=1; next} c && /^## \[/ {c=0} c' CHANGELOG.md > /tmp/notes.md
+          awk -v header="## [$VERSION]" '$0 == header {c=1; next} c && /^## \[/ {c=0} c' CHANGELOG.md > /tmp/notes.md
           [ -s /tmp/notes.md ] || echo "Tiny Usage $VERSION" > /tmp/notes.md
           cat /tmp/notes.md
 
       # Create the release before publishing the appcast entry, so no client is ever offered a
-      # download that doesn't exist yet.
+      # download that doesn't exist yet. Suffixed tags publish as a GitHub Pre-release with only
+      # versioned assets so they never replace Latest or the unversioned TinyUsage.dmg link.
       - name: GitHub Release
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.v.outputs.VERSION }}
+          PRERELEASE: ${{ steps.v.outputs.PRERELEASE }}
         run: |
           TAG="v$VERSION"
-          cp "dist/TinyUsage-$VERSION.dmg" dist/TinyUsage.dmg
-          assets=("dist/TinyUsage-$VERSION.zip" "dist/TinyUsage-$VERSION.dmg" dist/TinyUsage.dmg)
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${assets[@]}" --clobber
+          if [ "$PRERELEASE" = true ]; then
+            assets=("dist/TinyUsage-$VERSION.dmg" "dist/TinyUsage-$VERSION.zip")
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" "${assets[@]}" --clobber
+              gh release edit "$TAG" --prerelease
+            else
+              gh release create "$TAG" "${assets[@]}" --prerelease \
+                --title "Tiny Usage $VERSION" --notes-file /tmp/notes.md
+            fi
           else
-            gh release create "$TAG" "${assets[@]}" \
-              --title "Tiny Usage $VERSION" --notes-file /tmp/notes.md
+            cp "dist/TinyUsage-$VERSION.dmg" dist/TinyUsage.dmg
+            assets=("dist/TinyUsage-$VERSION.zip" "dist/TinyUsage-$VERSION.dmg" dist/TinyUsage.dmg)
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" "${assets[@]}" --clobber
+            else
+              gh release create "$TAG" "${assets[@]}" \
+                --title "Tiny Usage $VERSION" --notes-file /tmp/notes.md
+            fi
           fi
 
       - name: Publish appcast
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.v.outputs.PRERELEASE != 'true'
         env:
           VERSION: ${{ steps.v.outputs.VERSION }}
           BUILD: ${{ steps.v.outputs.BUILD }}

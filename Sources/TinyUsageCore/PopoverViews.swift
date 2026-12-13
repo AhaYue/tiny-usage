@@ -44,7 +44,8 @@ struct PopoverView: View {
                         .opacity(showingSettings ? 0 : 1)
                         .allowsHitTesting(!showingSettings)
                     ScrollView(showsIndicators: false) {
-                        SettingsFace(settings: settings, language: $language, onBack: { flip() })
+                        SettingsFace(settings: settings, language: $language, accounts: store.orderedAntigravityAccounts,
+                                     connecting: store.connectingAgy, onBack: { flip() })
                             .measuringHeight { settingsHeight = $0; reportHeight() }
                     }
                     .opacity(showingSettings ? 1 : 0)
@@ -88,7 +89,8 @@ struct PopoverView: View {
     private func quotaFace(now: Date) -> some View {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 0) {
-                        BrandingHeader(onGear: { flip() }, refreshing: store.isRefreshing, onRefresh: settings.refresh,
+                        BrandingHeader(onGear: { flip() }, refreshing: store.isRefreshing || !store.refreshingAgy.isEmpty,
+                                       onRefresh: settings.refresh,
                                        updatedAt: store.services.compactMap(\.observedAt).max(), now: now)
                         notificationBanner
                         contentView(now: now)
@@ -111,7 +113,7 @@ struct PopoverView: View {
     private static func supported(_ service: ServiceStatus) -> Bool {
         service.name == "Claude" || service.name.hasPrefix("Claude ") ||
         service.name == "Codex" || service.name.hasPrefix("Codex ") ||
-        service.name == AntigravityConfiguration.name ||
+        service.iconName == AntigravityConfiguration.iconName ||
         service.name == OpenCodeGoConfiguration.name
     }
 
@@ -133,18 +135,22 @@ struct PopoverView: View {
         // Shared with the menu-bar dots so a dot can never line up with the wrong card.
         let visible = store.services
             .filter { ($0.isAvailable || $0.isStale) && Self.supported($0) }
-            .sortedByDisplayOrder()
         let setup = Self.needsSetup(store.services)
         if !visible.isEmpty || !setup.isEmpty {
             // Each provider is its own card — the card border carries the hierarchy, so there are
             // no dividers or rails between them (design v2.9).
             VStack(spacing: 11) {
-                ForEach((visible + setup).sortedByDisplayOrder()) { service in
+                ForEach(store.sortedForDisplay(visible + setup)) { service in
                     let recovery = claudeHelp(for: service)
                     if service.isAvailable || service.isStale {
                         ServiceCard(service: service, now: now, recovery: recovery,
                                     onAuthorize: recovery == nil ? resetHint(for: service) : nil,
-                                    onConfigureOpenCode: service.name == OpenCodeGoConfiguration.name ? settings.configureOpenCodeGo : nil)
+                                    onConfigureOpenCode: service.name == OpenCodeGoConfiguration.name ? settings.configureOpenCodeGo : nil,
+                                    agy: store.antigravityAccounts.first(where: { $0.matches(service) }).map { account in
+                                        AntigravityCardAction(current: account.email == store.currentAgyEmail,
+                                            refreshing: store.refreshingAgy.contains(account.id),
+                                            refresh: { store.refreshAccount(account) })
+                                    })
                     } else {
                         SetupCard(service: service, settings: settings, recovery: recovery,
                                   refreshing: store.isRefreshing)
@@ -167,10 +173,9 @@ struct PopoverView: View {
     /// unreachable too long, with the actionable hint. Hidden when there's nothing to report.
     @ViewBuilder
     private var notificationBanner: some View {
-        let down = store.services
+        let down = store.sortedForDisplay(store.services
             .filter { Self.supported($0) && $0.dataUnavailable && ($0.isAvailable || $0.isStale)
-                && !store.dismissedUnavailable.contains($0.name) }
-            .sortedByDisplayOrder()
+                && !store.dismissedUnavailable.contains($0.name) })
         if !down.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(down) { svc in
@@ -247,6 +252,8 @@ struct PopoverSettings {
     var refresh: () -> Void
     var antigravityEnabled: () -> Bool = { false }
     var setAntigravityEnabled: (Bool) -> Void = { _ in }
+    var connectAgy: () -> Void = {}
+    var disconnectAgy: (AntigravityAccount) -> Void = { _ in }
     var configureOpenCodeGo: () -> Void = {}
     var openDataFolder: () -> Void
     var about: () -> Void
@@ -262,6 +269,9 @@ struct PopoverSettings {
 struct SettingsFace: View {
     let settings: PopoverSettings
     @Binding var language: AppLanguage
+    @AppStorage(AccountEmailPrivacy.defaultsKey) private var hideAccountEmail = false
+    let accounts: [AntigravityAccount]
+    let connecting: Bool
     let onBack: () -> Void
 
     /// Every flag here lives outside SwiftUI — a login item, a file on disk, a defaults key — so
@@ -274,7 +284,10 @@ struct SettingsFace: View {
     @State private var editingColor: QuotaLevel?
 
     init(settings: PopoverSettings, language: Binding<AppLanguage>, editingColor: QuotaLevel? = nil,
+         accounts: [AntigravityAccount] = [], connecting: Bool = false,
          onBack: @escaping () -> Void) {
+        self.accounts = accounts
+        self.connecting = connecting
         self.settings = settings
         _language = language
         _editingColor = State(initialValue: editingColor)
@@ -322,8 +335,23 @@ struct SettingsFace: View {
                 row("arrow.clockwise", L("Refresh usage"), nil, action: settings.refresh)
                 row("key", L("Authorize reset credits"), L("Queries Claude reset credits and the full quota."), action: settings.authorize)
                 switchRow(AntigravityConfiguration.iconName, AntigravityConfiguration.name,
-                          L("Reads local app or agy CLI quota."), brandIcon: true,
+                          accounts.isEmpty ? L("Reads local app or agy CLI quota.") : L("Each account refreshes separately."), brandIcon: true,
                           isOn: flags.antigravityEnabled) { settings.setAntigravityEnabled($0) }
+                    .disabled(connecting)
+                if flags.antigravityEnabled {
+                    ForEach(accounts) { account in
+                        row("person.crop.circle.badge.minus", L("Disconnect account"),
+                            AccountEmailPrivacy.displayText(for: account.email, hidden: hideAccountEmail),
+                            action: { settings.disconnectAgy(account) })
+                            .disabled(connecting)
+                    }
+                    if accounts.count < 2 {
+                        row(connecting ? "xmark.circle" : "person.crop.circle.badge.plus",
+                            connecting ? L("Cancel sign-in") : L("Add Antigravity account"),
+                            connecting ? L("Complete sign-in in your browser.") : L("Sign in separately to check quotas."),
+                            action: settings.connectAgy)
+                    }
+                }
                 row(OpenCodeGoConfiguration.iconName, OpenCodeGoConfiguration.name, L("Manage the key for Go quotas."), brandIcon: true,
                     action: settings.configureOpenCodeGo)
 
@@ -767,6 +795,12 @@ private struct PopoverCardSurface: ViewModifier {
     }
 }
 
+struct AntigravityCardAction {
+    let current: Bool
+    let refreshing: Bool
+    let refresh: () -> Void
+}
+
 /// One provider = one card. Each quota pair is drawn as a panel: the five-hour window tints that
 /// share of the panel from the left, its number sits top right with the reset clock and countdown,
 /// and the long window rides a capsule below.
@@ -781,6 +815,7 @@ struct ServiceCard: View {
     /// Shown as a quiet link at the bottom of a live Claude card that has no reset passes yet.
     var onAuthorize: (() -> Void)? = nil
     var onConfigureOpenCode: (() -> Void)? = nil
+    var agy: AntigravityCardAction? = nil
 
     /// Opens the renewal-pass list. The chip already carries the count and the nearest expiry, so
     /// the list is for the dates behind them; collapsed is the resting state.
@@ -794,7 +829,7 @@ struct ServiceCard: View {
             if !providerPanels.isEmpty {
                 VStack(alignment: .leading, spacing: 7) {
                     ForEach(Array(providerPanels.enumerated()), id: \.offset) { index, panel in
-                        ProviderPanel(panel: panel.promotingLoneWindow(), now: now)
+                        ProviderPanel(panel: panel.promotingLoneWindow(), now: now, agy: index == 0 ? agy : nil)
                             .padding(.top, index > 0 ? 8 : 0)
                     }
                     ForEach(Array(modelLimitRows.enumerated()), id: \.offset) { _, row in
@@ -839,6 +874,22 @@ struct ServiceCard: View {
             }
             if let recovery {
                 recovery
+            } else if let agy {
+                if service.isStale, !agy.refreshing, let note = service.statusNote,
+                   note != "snapshot" && note != "out of date" {
+                    Label(AppLanguage.current.text(forKey: note), systemImage: "exclamationmark.circle")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                if let at = service.observedAt {
+                    HStack(spacing: 5) {
+                        if service.isStale { Label(L("Cached usage"), systemImage: "clock") }
+                        Text(Calendar.current.isDate(at, inSameDayAs: now) ? BrandingHeader.updatedText(at, now: now)
+                             : L("Updated \(at.formatted(date: .abbreviated, time: .shortened))"))
+                    }
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                }
             } else if service.isStale || service.dataUnavailable || service.statusNote == "snapshot" {
                 Label(L("Cached usage"), systemImage: "clock")
                     .font(.system(size: 10))
@@ -972,7 +1023,7 @@ struct ServiceCard: View {
     }
 
     private var quotaPanels: [PanelData] {
-        guard hasServiceQuotas || service.name == OpenCodeGoConfiguration.name else { return [] }
+        guard hasServiceQuotas || service.name == OpenCodeGoConfiguration.name || agy != nil else { return [] }
         return [PanelData(title: service.providerTitle, iconName: service.iconName,
                           session: service.sessionRemainingPercent.map { ($0, service.sessionResetAt) },
                           weekly: service.weeklyRemainingPercent.map { ($0, service.weeklyResetAt) },
@@ -1095,6 +1146,7 @@ struct PanelData {
 struct ProviderPanel: View {
     let panel: PanelData
     let now: Date
+    var agy: AntigravityCardAction? = nil
 
     private static let clockFormatter: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "HH:mm"; return f
@@ -1179,9 +1231,31 @@ struct ProviderPanel: View {
                             .lineLimit(1)
                             .fixedSize()
                     }
+                    if agy?.current == true {
+                        Text(L("Current in agy"))
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.tint)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.1)))
+                            .fixedSize()
+                    }
                 }
                 .layoutPriority(1)
                 Spacer(minLength: 0)
+                if let agy {
+                    Button(action: agy.refresh) {
+                        Image(systemName: agy.refreshing ? "hourglass" : "arrow.clockwise")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 16)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .pointingHandCursor()
+                    .disabled(agy.refreshing)
+                    .help(agy.refreshing ? L("Refreshing") : L("Refresh account"))
+                    .accessibilityLabel(L("Refresh account"))
+                }
             }
             if let email = trimmedEmail {
                 emailRow(email)

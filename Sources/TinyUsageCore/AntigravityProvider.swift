@@ -637,19 +637,23 @@ actor AntigravityCLIUsage {
 
     /// Extract the signed-in e-mail logged by `agy` during `/usage` (`applyAuthResult: email=...`).
     static func parseLogEmail(_ log: String) -> String? {
+        logEmails(log).last
+    }
+
+    static func logEmails(_ log: String) -> [String] {
         guard let regex = try? NSRegularExpression(pattern: #"applyAuthResult:[^\n]*\bemail=([^\s,;]+)"#) else {
-            return nil
+            return []
         }
         let range = NSRange(log.startIndex..., in: log)
         let matches = regex.matches(in: log, range: range)
-        for match in matches.reversed() {
-            guard let emailRange = Range(match.range(at: 1), in: log) else { continue }
+        return matches.compactMap { match in
+            guard let emailRange = Range(match.range(at: 1), in: log) else { return nil }
             let candidate = log[emailRange].trimmingCharacters(in: .whitespacesAndNewlines)
             if candidate.contains("@"), !candidate.hasPrefix("@"), !candidate.hasSuffix("@") {
                 return candidate
             }
+            return nil
         }
-        return nil
     }
 
     static func readUsageReportWithLog(executable: String, home: URL) async -> UsageReportResult? {
@@ -721,6 +725,11 @@ actor AntigravityCLIUsage {
 // MARK: - Isolated subprocess runner (process-group cleanup + browser launcher guard)
 
 enum AntigravitySubprocess {
+    struct Output: Sendable {
+        let code: Int32
+        let data: Data
+    }
+
     static func run(
         executable: String,
         arguments: [String],
@@ -728,6 +737,20 @@ enum AntigravitySubprocess {
         timeout: Duration,
         blockBrowserLaunchers: Bool = false
     ) async -> Data? {
+        guard let output = await runResult(executable: executable, arguments: arguments, environment: environment,
+                                          timeout: timeout, blockBrowserLaunchers: blockBrowserLaunchers),
+              output.code == 0 else { return nil }
+        return output.data
+    }
+
+    static func runResult(
+        executable: String,
+        arguments: [String],
+        environment: [String: String],
+        timeout: Duration,
+        blockBrowserLaunchers: Bool = false,
+        includeStderr: Bool = false
+    ) async -> Output? {
         guard !Task.isCancelled else { return nil }
         let manager = FileManager.default
         let temporary = manager.temporaryDirectory.appendingPathComponent("tiny-usage-agy-\(UUID().uuidString)")
@@ -750,7 +773,7 @@ enum AntigravitySubprocess {
 
         let output = temporary.appendingPathComponent("stdout")
         guard let pid = spawn(executable: executable, arguments: arguments, environment: childEnvironment,
-                              directory: temporary, output: output) else { return nil }
+                              directory: temporary, output: output, includeStderr: includeStderr) else { return nil }
 
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
@@ -758,13 +781,14 @@ enum AntigravitySubprocess {
         while true {
             let waited = Darwin.waitpid(pid, &status, WNOHANG)
             if waited == pid {
-                guard status == 0, !Task.isCancelled, let file = try? FileHandle(forReadingFrom: output) else {
+                guard status & 0x7f == 0, !Task.isCancelled,
+                      let file = try? FileHandle(forReadingFrom: output) else {
                     return nil
                 }
                 defer { try? file.close() }
                 let limit = 1_048_576
-                guard let bytes = try? file.read(upToCount: limit + 1), bytes.count <= limit else { return nil }
-                return bytes
+                guard let bytes = try? (file.read(upToCount: limit + 1) ?? Data()), bytes.count <= limit else { return nil }
+                return Output(code: (status >> 8) & 0xff, data: bytes)
             }
             if waited == -1 && errno != EINTR { return nil }
             if Task.isCancelled || clock.now >= deadline {
@@ -781,7 +805,8 @@ enum AntigravitySubprocess {
         arguments: [String],
         environment: [String: String],
         directory: URL,
-        output: URL
+        output: URL,
+        includeStderr: Bool
     ) -> pid_t? {
         var actions: posix_spawn_file_actions_t?
         guard posix_spawn_file_actions_init(&actions) == 0 else { return nil }
@@ -798,6 +823,7 @@ enum AntigravitySubprocess {
               posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, output.path, O_CREAT | O_WRONLY | O_EXCL, 0o600) == 0
         else { return nil }
 
+        if includeStderr, posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO) != 0 { return nil }
         let argv = ([executable] + arguments).map { strdup($0) }
         let env = environment.map { strdup("\($0.key)=\($0.value)") }
         defer { (argv + env).forEach { free($0) } }
@@ -857,7 +883,8 @@ extension LiveUsageDataSource {
         return current
     }
 
-    func antigravityServiceStatus(from reading: AntigravityUsage.Reading) -> ServiceStatus {
+    func antigravityServiceStatus(from reading: AntigravityUsage.Reading,
+                                  name: String = AntigravityConfiguration.name) -> ServiceStatus {
         let extraModels = reading.extras.flatMap { group -> [ModelStatus] in
             var rows: [ModelStatus] = []
             if let session = group.session {
@@ -873,7 +900,7 @@ extension LiveUsageDataSource {
             return rows
         }
         return ServiceStatus(
-            name: AntigravityConfiguration.name,
+            name: name,
             iconName: AntigravityConfiguration.iconName,
             sessionResetAt: reading.primary.session?.resetAt,
             weeklyResetAt: reading.primary.weekly?.resetAt,

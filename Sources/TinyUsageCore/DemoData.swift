@@ -89,6 +89,27 @@ enum PreviewFixtures {
         )
     }
 
+    static func agyAccounts(now: Date = Date(), unverified: Bool = false) -> UsageStore {
+        let accounts = [AntigravityAccount(id: UUID(), slot: 1, email: "alex.personal@example.com", plan: "Pro"),
+                        AntigravityAccount(id: UUID(), slot: 2, email: "alex.work@example.com", plan: "Ultra")]
+        let services = accounts.map { account in
+            let first = account.slot == 1
+            let reading = AntigravityUsage.Reading(
+                primary: .init(name: "Gemini",
+                               session: .init(remaining: first ? 88 : 40, resetAt: now.addingTimeInterval(3600)),
+                               weekly: .init(remaining: first ? 14 : 59, resetAt: now.addingTimeInterval(7200))),
+                extras: [.init(name: "Claude + GPT",
+                               session: .init(remaining: first ? 65 : 100, resetAt: now.addingTimeInterval(5400)),
+                               weekly: .init(remaining: first ? 50 : 100, resetAt: now.addingTimeInterval(432000)))],
+                account: account.info, sourceNote: AntigravityUsage.cliSourceNote,
+                observedAt: first ? now.addingTimeInterval(-600) : now)
+            let status = LiveUsageDataSource().antigravityServiceStatus(from: reading, name: account.name)
+                .withSourceID(account.id.uuidString)
+            return first && unverified ? status.markedStale("Account unverified. Reconnect in Settings.") : status
+        }
+        return UsageStore(services: services, accounts: accounts, currentAgyEmail: accounts[1].email)
+    }
+
     static func openCodeGo(now: Date = Date(), cached: Bool = false) -> ServiceStatus {
         ServiceStatus(name: OpenCodeGoConfiguration.name, iconName: OpenCodeGoConfiguration.iconName,
                       sessionResetAt: cached ? nil : now.addingTimeInterval(45 * 60),
@@ -202,6 +223,19 @@ enum PreviewRenderer {
             if let tiff = image.tiffRepresentation,
                let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
                 try? png.write(to: directory.appendingPathComponent("menu-bar.png"))
+            }
+        }
+        for name in ["agy-accounts", "agy-unverified", "agy-settings", "agy-settings-add"] where wanted(name) {
+            let store = PreviewFixtures.agyAccounts(now: now, unverified: name == "agy-unverified")
+            for dark in [true, false] {
+                let url = directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png")
+                if name.hasPrefix("agy-settings") {
+                    let accounts = name == "agy-settings" ? store.orderedAntigravityAccounts : []
+                    snapshot(SettingsFace(settings: PreviewFixtures.settings(), language: .constant(AppLanguage.current),
+                                          accounts: accounts, onBack: {}).background(PopoverBackdrop()), dark: dark, to: url)
+                } else {
+                    snapshot(PreviewFixtures.panel(store, hideEmail: name == "agy-unverified"), dark: dark, to: url)
+                }
             }
         }
         for cached in [false, true] {

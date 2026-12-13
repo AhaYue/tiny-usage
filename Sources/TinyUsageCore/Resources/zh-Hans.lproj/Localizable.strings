@@ -177,6 +177,24 @@
 "Couldn't remove the OpenCode Go key" = "无法移除 OpenCode Go 密钥";
 
 /* Antigravity */
+"agy didn't confirm the private login folder. Sign-in stopped." = "agy 未确认使用独立登录目录，已停止登录。";
+"Each account refreshes separately." = "在卡片上分别刷新。";
+"Disconnect account" = "断开账号";
+"Cancel sign-in" = "取消登录";
+"Add Antigravity account" = "添加 Antigravity 账号";
+"Complete sign-in in your browser." = "请在浏览器中完成登录。";
+"Sign in separately to check quotas." = "单独登录，按账号查询额度。";
+"Current in agy" = "agy 当前账号";
+"Refresh account" = "刷新此账号额度";
+"Account unverified. Reconnect in Settings." = "无法核实账号，请在设置中重新接入。";
+"Couldn't refresh this account." = "此账号刷新失败，请重试。";
+"Sign in once per account, including your current one. agy saves each login in a private local file. Only these accounts appear in Tiny Usage. Your usual agy login stays separate." = "两个账号都需要在这里分别登录一次，包括当前账号。agy 会将各自的登录凭据存到仅你可访问的本地文件。添加后，Tiny Usage 只显示已添加的账号，日常使用的 agy 登录保持独立。";
+"Continue in browser" = "在浏览器中继续";
+"Install agy 1.5.28 or later to add an account." = "添加账号需要 agy 1.5.28 或更高版本。";
+"Couldn't verify that the private agy profile is signed out. Try again." = "无法确认 agy 独立目录处于未登录状态，请重试。";
+"This account is already connected. Choose a different Google account." = "已添加这个账号，请选择另一个 Google 账号。";
+"Couldn't verify the separate sign-in. Please try again." = "无法确认独立登录是否成功，请重试。";
+"Delete this login and its cached usage from Tiny Usage? Other apps stay signed in." = "要删除 Tiny Usage 中这份独立登录和额度缓存吗？其他应用的登录会保留。";
 "Reads local app or agy CLI quota." = "读取本地应用或 agy CLI 配额。";
 "Antigravity app" = "Antigravity 桌面端";
 "Antigravity CLI" = "Antigravity CLI";

@@ -115,6 +115,11 @@ struct ServiceStatus: Identifiable {
         copy(account: .some(self.account ?? account))
     }
 
+    /// Unlike `withAccount`, overwrite what the source named: the caller's record is authoritative.
+    func replacingAccount(_ account: AccountInfo?) -> ServiceStatus {
+        copy(account: .some(account))
+    }
+
     func withModels(_ models: [ModelStatus]) -> ServiceStatus {
         copy(models: models)
     }
@@ -241,11 +246,17 @@ extension Array where Element == ServiceStatus {
     /// Sorted into the canonical display order (Claude, Codex); unknown names last.
     /// Shared by the popover's cards and its notification banner so a service can't reorder between them.
     /// A second account ("Claude Work") sits right after its provider's main card.
-    func sortedByDisplayOrder() -> [ServiceStatus] {
+    func sortedByDisplayOrder(prioritizing isPriority: (ServiceStatus) -> Bool = { _ in false }) -> [ServiceStatus] {
         func rank(_ name: String) -> Int {
             serviceDisplayOrder.firstIndex { name == $0 || name.hasPrefix("\($0) ") } ?? 99
         }
-        return sorted { (rank($0.name), $0.name) < (rank($1.name), $1.name) }
+        return sorted { lhs, rhs in
+            let leftRank = rank(lhs.name), rightRank = rank(rhs.name)
+            if leftRank != rightRank { return leftRank < rightRank }
+            let leftPriority = isPriority(lhs), rightPriority = isPriority(rhs)
+            if leftPriority != rightPriority { return leftPriority }
+            return lhs.name < rhs.name
+        }
     }
 }
 

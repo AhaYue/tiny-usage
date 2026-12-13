@@ -9,14 +9,125 @@ final class UsageStore: ObservableObject {
     /// Per-service fetch cooldown: while `Date()` is before the stored value, that service is
     /// served from its snapshot instead of hitting the network (set after an HTTP 429 / expired
     /// token; cleared on the next live success). Stops Tiny Usage hammering a failing endpoint.
-    private var schedule = AdaptiveUsageSchedule()
+    private var schedule: AdaptiveUsageSchedule
     private var pendingRefresh = false
     private var pendingAuthorization = false
     private var openCodeConfigurationRevision = 0
     private var antigravityConfigurationRevision = 0
 
-    init(services: [ServiceStatus]? = nil) {
-        self.services = services ?? source.initialStatuses()
+    @Published private(set) var antigravityAccounts: [AntigravityAccount] = []
+    @Published private(set) var currentAgyEmail: String?
+    @Published private(set) var refreshingAgy: Set<UUID> = []
+    @Published var connectingAgy = false
+    private var identityCheck: Task<Void, Never>?
+    private var accountTasks: [UUID: Task<Void, Never>] = [:]
+    private var dueAccounts: Set<String> = []
+    private let agyQuery: () -> AntigravityQuery?
+
+    init(services: [ServiceStatus]? = nil, accounts: [AntigravityAccount] = [], currentAgyEmail: String? = nil,
+         agyQuery: @escaping () -> AntigravityQuery? = AntigravityQuery.installed,
+         schedule: AdaptiveUsageSchedule = AdaptiveUsageSchedule()) {
+        let profiles = services == nil && AntigravityConfiguration.isEnabled ? AntigravityAccount.load() : accounts
+        self.agyQuery = agyQuery
+        self.schedule = schedule
+        self.services = services ?? source.initialStatuses(accounts: profiles)
+        self.antigravityAccounts = profiles
+        self.currentAgyEmail = currentAgyEmail
+    }
+
+    var menuBarServices: [ServiceStatus] {
+        services.filter { status in
+            guard status.iconName == AntigravityConfiguration.iconName, !antigravityAccounts.isEmpty else { return true }
+            return isCurrentAgy(status)
+        }
+    }
+
+    var orderedAntigravityAccounts: [AntigravityAccount] {
+        antigravityAccounts.sorted { lhs, rhs in
+            let leftCurrent = lhs.email == currentAgyEmail, rightCurrent = rhs.email == currentAgyEmail
+            return leftCurrent != rightCurrent ? leftCurrent : lhs.slot < rhs.slot
+        }
+    }
+
+    func isCurrentAgy(_ status: ServiceStatus) -> Bool {
+        guard let currentAgyEmail else { return false }
+        return antigravityAccounts.contains { $0.email == currentAgyEmail && $0.matches(status) }
+    }
+
+    func sortedForDisplay(_ list: [ServiceStatus]) -> [ServiceStatus] {
+        list.sortedByDisplayOrder(prioritizing: isCurrentAgy)
+    }
+
+    func checkCurrentAgy(due: Set<String> = []) {
+        guard !antigravityAccounts.isEmpty else { return }
+        identityCheck?.cancel()
+        // Opening the panel may supersede the startup identity check. Keep scheduled work and keep
+        // the last known account until `agy login --status` returns so the menu bar doesn't collapse.
+        dueAccounts.formUnion(due)
+        // An inactive account can go a long time between manual reads. Hide individual
+        // windows that have reset, including those in the Claude + GPT group.
+        for account in antigravityAccounts {
+            guard let index = services.firstIndex(where: account.matches) else { continue }
+            let card = services[index]
+            let now = Date()
+            if (card.sessionRemainingPercent != nil && (card.sessionResetAt ?? .distantFuture) <= now) ||
+                (card.weeklyRemainingPercent != nil && (card.weeklyResetAt ?? .distantFuture) <= now) ||
+                card.models.contains(where: { ($0.resetAt ?? .distantFuture) <= now }) {
+                services[index] = account.cachedStatus()
+            }
+        }
+        identityCheck = Task {
+            let email = await agyQuery()?.currentEmail()
+            guard !Task.isCancelled else { return }
+            currentAgyEmail = email
+            if let active = antigravityAccounts.first(where: { $0.email == email && dueAccounts.contains($0.name) }) {
+                refreshAccount(active, manual: false)
+            }
+            dueAccounts.removeAll()
+        }
+    }
+
+    func disconnectAgy(_ account: AntigravityAccount) async throws {
+        guard antigravityAccounts.contains(account) else { return }
+        // Wait for any child that could still write to this home before removing it.
+        let task = accountTasks[account.id]
+        task?.cancel()
+        await task?.value
+        refreshingAgy.remove(account.id)
+        accountTasks[account.id] = nil
+        try account.disconnect()
+        antigravityConfigurationChanged()
+    }
+
+    func refreshAccount(_ account: AntigravityAccount, manual: Bool = true) {
+        guard antigravityAccounts.contains(account), refreshingAgy.insert(account.id).inserted else { return }
+        if manual { checkCurrentAgy() }
+        accountTasks[account.id] = Task {
+            let status: ServiceStatus
+            do {
+                guard let query = agyQuery() else { throw AntigravityQuery.Failure.unsupported }
+                status = try await query.read(account)
+            } catch {
+                let note = switch error as? AntigravityQuery.Failure {
+                case .identity: "Account unverified. Reconnect in Settings."
+                case .isolation: "Couldn't verify that the private agy profile is signed out. Try again."
+                case .unsupported: "Install agy 1.5.28 or later to add an account."
+                default: "Couldn't refresh this account."
+                }
+                status = account.cachedStatus().markedStale(note)
+            }
+            guard !Task.isCancelled else { return }
+            defer {
+                refreshingAgy.remove(account.id)
+                accountTasks[account.id] = nil
+                if refreshingAgy.isEmpty { checkCurrentAgy() }
+            }
+            guard antigravityAccounts.contains(account), account.matches(status),
+                  let index = services.firstIndex(where: account.matches) else { return }
+            source.saveSnapshot(status)
+            schedule.record(status, now: Date(), mode: RefreshMode.current)
+            services[index] = status
+        }
     }
 
     func openCodeConfigurationChanged() {
@@ -28,8 +139,19 @@ final class UsageStore: ObservableObject {
 
     func antigravityConfigurationChanged() {
         antigravityConfigurationRevision += 1
+        identityCheck?.cancel()
+        dueAccounts.removeAll()
+        for task in accountTasks.values { task.cancel() }
+        accountTasks.removeAll()
+        refreshingAgy.removeAll()
+        for account in antigravityAccounts { schedule.remove(account.name) }
+        antigravityAccounts = AntigravityConfiguration.isEnabled ? AntigravityAccount.load() : []
+        if !antigravityAccounts.contains(where: { $0.email == currentAgyEmail }) {
+            currentAgyEmail = nil
+        }
         schedule.remove(AntigravityConfiguration.name)
-        services.removeAll { $0.name == AntigravityConfiguration.name }
+        services.removeAll { $0.iconName == AntigravityConfiguration.iconName }
+        services += antigravityAccounts.map { $0.cachedStatus() }
         Task { await AntigravityCLIUsage.shared.invalidateCache() }
         refresh(force: true)
     }
@@ -67,10 +189,23 @@ final class UsageStore: ObservableObject {
         let antigravityRevision = antigravityConfigurationRevision
         let antigravity = AntigravityConfiguration.name
         let manualRefresh = force || userInitiated
+        let useDefaultAgy = antigravityAccounts.isEmpty
+        if !useDefaultAgy {
+            // Background checks follow the current CLI user. Only a manual global refresh
+            // (including initial connection) requests quota for both accounts.
+            let due = Set(antigravityAccounts.map(\.name)).subtracting(skip)
+            checkCurrentAgy(due: manualRefresh ? [] : due)
+            if manualRefresh {
+                for account in antigravityAccounts where due.contains(account.name) {
+                    refreshAccount(account, manual: false)
+                }
+            }
+        }
         let source = self.source
         Task {
             let result = await Task.detached(priority: .userInitiated) {
-                await source.fetchAll(skip: skip, userInitiated: userInitiated, force: manualRefresh)
+                await source.fetchAll(skip: skip, userInitiated: userInitiated, force: manualRefresh,
+                                      useDefaultAgy: useDefaultAgy)
             }.value
             defer {
                 self.isRefreshing = false
@@ -105,8 +240,11 @@ final class UsageStore: ObservableObject {
                 if let newer = status.observedAt, newer > observed, status.isAvailable { return status }
                 return previous
             }
-            self.forgetRecoveredDismissals(resolved)
-            self.services = resolved
+            // Individual account refreshes finish independently of the other providers.
+            // A late global result must never replace a newer per-account reading.
+            let profiles = antigravityAccounts.compactMap { account in services.first(where: account.matches) }
+            self.forgetRecoveredDismissals(resolved + profiles)
+            self.services = (resolved + profiles).sortedByDisplayOrder()
         }
     }
 
@@ -122,10 +260,11 @@ final class UsageStore: ObservableObject {
 }
 
 struct LiveUsageDataSource {
-    func initialStatuses() -> [ServiceStatus] {
+    func initialStatuses(accounts: [AntigravityAccount] = []) -> [ServiceStatus] {
         let claudeAccount = Self.claudeAccount(configFile: ClaudeStatusLineHook.claudeConfigFile)
+        let agy = accounts.isEmpty ? [antigravityCachedStatus()].compactMap { $0 } : accounts.map { $0.cachedStatus() }
         return [claudePrimarySnapshot(account: claudeAccount), codexSnapshotOrFallback()]
-            + [antigravityCachedStatus(), openCodeGoCachedStatus()].compactMap { $0 }
+            + agy + [openCodeGoCachedStatus()].compactMap { $0 }
     }
 
     static func fallbackServices() -> [ServiceStatus] {
@@ -154,7 +293,8 @@ struct LiveUsageDataSource {
     /// Fetch every service. Services named in `skip` are in a fetch cooldown (e.g. after a 429)
     /// and are served from their snapshot instead of hitting the network. A live fetch that times
     /// out also falls back to the snapshot, so a transient failure never empties a card.
-    func fetchAll(skip: Set<String> = [], userInitiated: Bool = false, force: Bool = false) async -> [ServiceStatus] {
+    func fetchAll(skip: Set<String> = [], userInitiated: Bool = false, force: Bool = false,
+                  useDefaultAgy: Bool = true) async -> [ServiceStatus] {
         // A second config dir signed in to a login another card already reads is the same account:
         // one card, not two. Read from local profiles only, so this costs no request.
         let claudeMain = Self.claudeAccount(configFile: ClaudeStatusLineHook.claudeConfigFile)
@@ -206,7 +346,7 @@ struct LiveUsageDataSource {
                         ?? self.codexSnapshotOrFallback(name: extra.name, home: extra.dir)]
                 }
             }
-            if AntigravityConfiguration.isEnabled {
+            if useDefaultAgy && AntigravityConfiguration.isEnabled {
                 group.addTask {
                     if skip.contains(AntigravityConfiguration.name) {
                         return [self.antigravityCachedStatus()].compactMap { $0 }
