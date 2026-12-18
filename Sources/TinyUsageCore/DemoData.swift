@@ -155,7 +155,7 @@ enum PreviewFixtures {
     static func panel(_ store: UsageStore, capture: ClaudeLocalCaptureState = .ready,
                       hideEmail: Bool? = nil) -> some View {
         PopoverView(store: store, onDismiss: {}, onContentHeightChange: { _ in },
-                    settings: settings(capture: capture), appVersion: "1.4.2-personal")
+                    settings: settings(capture: capture), appVersion: "1.4.3-personal")
             .environment(\.hideAccountEmailOverride, hideEmail)
             .frame(width: PopoverMetrics.width, height: 620)
     }
@@ -178,7 +178,7 @@ enum PreviewRenderer {
                 for dark in [true, false] {
                     var height: CGFloat = 0
                     let view = PopoverView(store: store, onDismiss: {}, onContentHeightChange: { height = $0 },
-                                           settings: PreviewFixtures.settings(), appVersion: "1.4.2-personal")
+                                           settings: PreviewFixtures.settings(), appVersion: "1.4.3-personal")
                         .environment(\.hideAccountEmailOverride, hideEmail)
                     snapshot(view, dark: dark, to: directory.appendingPathComponent("\(suffix)-\(dark ? "dark" : "light").png"),
                              measuredHeight: { height })
