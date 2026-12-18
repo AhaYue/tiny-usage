@@ -638,7 +638,7 @@ struct BrandingHeader: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            Text("Tiny Usage")
+            Text("AYue Usage")
             .font(.system(size: 15, weight: .medium))
             .foregroundStyle(.primary)
             .fixedSize()
