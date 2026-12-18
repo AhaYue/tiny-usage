@@ -50,9 +50,29 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private var remaining: Bool { UserDefaults.standard.bool(forKey: "tinyusage.showRemaining") }
 
+    /// Never shown (the app has no menu bar of its own), but text fields only get ⌘V, ⌘C, ⌘X, ⌘A and
+    /// ⌘Z through the main menu's key equivalents. Without it, pasting a key into a dialog just beeped.
+    static func editingMenu() -> NSMenu {
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let editItem = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
+        editItem.submenu = edit
+        let menu = NSMenu()
+        menu.addItem(NSMenuItem(title: "Tiny Usage", action: nil, keyEquivalent: ""))
+        menu.addItem(editItem)
+        return menu
+    }
+
     public func applicationDidFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.register(defaults: ["tinyusage.showRemaining": true, "tinyusage.menuStyle": 0])
         NSApp.setActivationPolicy(.accessory)
+        NSApp.mainMenu = Self.editingMenu()
         if let index = CommandLine.arguments.firstIndex(of: "--render-preview"),
            CommandLine.arguments.indices.contains(index + 1) {
             PreviewRenderer.render(store: store, to: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
@@ -80,6 +100,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if !demo { updater = AppUpdater() }
         if !demo, RefreshMode.current != .manual { lastAutoRefresh = Date(); store.refresh() }
         if !demo, RefreshMode.current == .manual { store.checkCurrentAgy() }
+        if !demo { store.checkGeminiIfDue() }
         startTimer()
         let center = NSWorkspace.shared.notificationCenter
         workspaceObservers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
@@ -263,12 +284,128 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func configureCommandCode() {
+        guard !demo else { return }
+        hidePanel()
+        NSApp.activate(ignoringOtherApps: true)
+
+        let dialog = NSAlert()
+        dialog.messageText = L("Configure Command Code")
+        dialog.informativeText = L("Use the key Command Code CLI saved when you signed in, or enter one of your own. Reading usage spends no credits.")
+        dialog.addButton(withTitle: L("Use CLI key"))
+        dialog.addButton(withTitle: L("Enter personal key"))
+        dialog.addButton(withTitle: L("Cancel")).keyEquivalent = "\u{1b}"
+        let connected = CommandCodeConfiguration.mode != .disabled
+        if connected { dialog.addButton(withTitle: L("Disconnect")).hasDestructiveAction = true }
+        dialog.addButton(withTitle: L("Open billing"))
+        let answer = dialog.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        switch (answer, connected) {
+        case (0, _): updateCommandCode(.reuse)
+        case (1, _):
+            let keyDialog = NSAlert()
+            keyDialog.messageText = L("Enter a Command Code key")
+            keyDialog.informativeText = L("The key stays in Tiny Usage’s data folder, readable only by your account.")
+            let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+            field.placeholderString = L("Personal API key")
+            keyDialog.accessoryView = field
+            keyDialog.addButton(withTitle: L("Save"))
+            keyDialog.addButton(withTitle: L("Cancel")).keyEquivalent = "\u{1b}"
+            keyDialog.window.initialFirstResponder = field
+            if keyDialog.runModal() == .alertFirstButtonReturn {
+                updateCommandCode(.personalKey, personalKey: field.stringValue)
+            }
+        case (3, true): updateCommandCode(.disabled)
+        case (4, true), (3, false):
+            if let url = URL(string: "https://commandcode.ai/billing") { NSWorkspace.shared.open(url) }
+            return
+        default: break
+        }
+        showPanel()
+    }
+
+    private func updateCommandCode(_ mode: CommandCodeConfiguration.Mode, personalKey: String? = nil) {
+        do {
+            try CommandCodeConfiguration.setMode(mode, personalKey: personalKey)
+            store.commandCodeConfigurationChanged()
+        } catch {
+            alert(L("Configure Command Code"), error.localizedDescription)
+        }
+    }
+
+    private func configureGemini() {
+        guard !demo else { return }
+        hidePanel()
+        NSApp.activate(ignoringOtherApps: true)
+
+        let configured = GeminiKeyConfiguration.isConfigured
+        let dialog = NSAlert()
+        dialog.messageText = GeminiKeyConfiguration.name
+        dialog.informativeText = L("Enter a Google AI Studio API key. Tiny Usage checks it every 30 minutes by listing models, which uses no tokens. The key stays in Tiny Usage’s data folder, readable only by your account.")
+        let keyField = NSSecureTextField(frame: NSRect(x: 0, y: 66, width: 300, height: 24))
+        keyField.placeholderString = configured ? L("Leave empty to keep the current key") : L("Gemini API key")
+        let amountField = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        amountField.placeholderString = L("Optional, e.g. $50")
+        amountField.stringValue = GeminiKeyConfiguration.balance()?.amount ?? ""
+        keyField.nextKeyView = amountField
+        amountField.nextKeyView = keyField
+        let form = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 112))
+        for (text, y) in [(L("API key"), 92.0), (L("Balance (entered by you)"), 26.0)] {
+            let label = NSTextField(labelWithString: text)
+            label.font = .systemFont(ofSize: 11)
+            label.textColor = .secondaryLabelColor
+            label.frame = NSRect(x: 0, y: y, width: 300, height: 16)
+            form.addSubview(label)
+        }
+        form.addSubview(keyField)
+        form.addSubview(amountField)
+        dialog.accessoryView = form
+        dialog.addButton(withTitle: L("Save"))
+        dialog.addButton(withTitle: L("Cancel")).keyEquivalent = "\u{1b}"
+        if configured { dialog.addButton(withTitle: L("Remove key")).hasDestructiveAction = true }
+        dialog.addButton(withTitle: L("Open AI Studio"))
+        dialog.window.initialFirstResponder = keyField
+        let answer = dialog.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        do {
+            switch (answer, configured) {
+            case (0, _):
+                // With a key saved, an empty field means "just change the balance".
+                let newKey = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !configured || !newKey.isEmpty { try GeminiKeyConfiguration.save(newKey) }
+                GeminiKeyConfiguration.setBalance(amountField.stringValue)
+                if !configured || !newKey.isEmpty {
+                    store.geminiConfigurationChanged()
+                } else {
+                    store.geminiBalance = GeminiKeyConfiguration.balance()
+                }
+            case (2, true):
+                try GeminiKeyConfiguration.save(nil)
+                GeminiKeyConfiguration.setBalance(nil)
+                store.geminiConfigurationChanged()
+            case (3, true), (2, false):
+                if let url = URL(string: "https://aistudio.google.com/apikey") { NSWorkspace.shared.open(url) }
+                return
+            default: break
+            }
+        } catch {
+            alert(GeminiKeyConfiguration.name, error.localizedDescription)
+        }
+        showPanel()
+    }
+
+    private func copyGeminiKey() -> Bool {
+        guard !demo, let key = GeminiKeyConfiguration.key() else { return false }
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.setString(key, forType: .string)
+    }
+
     private func startTimer() {
         timer?.invalidate()
         let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isSleeping else { return }
                 self.renderTitle()
+                // The Gemini key keeps its own half-hour clock, whatever the refresh setting.
+                if !self.demo { self.store.checkGeminiIfDue() }
                 // The redraw above is every minute; reading files and the network follows the
                 // user's refresh setting.
                 let now = Date()
@@ -421,7 +558,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             authorize: { [weak self] in self?.authorize() },
             didAuthorize: { UserDefaults.standard.bool(forKey: Self.didAuthorizeKey) },
-            refresh: { [weak self] in if self?.demo == false { self?.store.refresh(force: true) } },
+            refresh: { [weak self] in
+                guard let self, !self.demo else { return }
+                self.store.refresh(force: true)
+                self.store.checkGeminiIfDue(force: true)
+            },
             antigravityEnabled: { AntigravityConfiguration.isEnabled },
             setAntigravityEnabled: { [weak self] on in
                 guard let self, !self.demo else { return }
@@ -431,6 +572,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             connectAgy: { [weak self] in self?.connectAgy() },
             disconnectAgy: { [weak self] in self?.disconnectAgy($0) },
             configureOpenCodeGo: { [weak self] in self?.configureOpenCodeGo() },
+            configureCommandCode: { [weak self] in self?.configureCommandCode() },
+            configureGemini: { [weak self] in self?.configureGemini() },
+            copyGeminiKey: { [weak self] in self?.copyGeminiKey() ?? false },
             openDataFolder: {
                 try? FileManager.default.createDirectory(at: LiveUsageDataSource.supportDirectory, withIntermediateDirectories: true)
                 NSWorkspace.shared.open(LiveUsageDataSource.supportDirectory)

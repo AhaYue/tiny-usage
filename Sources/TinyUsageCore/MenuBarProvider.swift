@@ -3,6 +3,7 @@ import Foundation
 enum MenuBarProvider: String, CaseIterable {
     case claude, codex, antigravity
     case openCodeGo = "opencode"
+    case commandCode = "commandcode"
 
     private static let defaultsKey = "tinyusage.menuBarProviders"
     static let all = Set(allCases)
@@ -13,6 +14,7 @@ enum MenuBarProvider: String, CaseIterable {
         case .codex: "Codex"
         case .antigravity: AntigravityConfiguration.name
         case .openCodeGo: OpenCodeGoConfiguration.name
+        case .commandCode: CommandCodeConfiguration.name
         }
     }
 

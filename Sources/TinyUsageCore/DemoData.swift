@@ -57,6 +57,7 @@ enum PreviewFixtures {
             refreshMode: { 0 }, setRefreshMode: { _ in },
             authorize: {}, didAuthorize: { didAuthorize }, refresh: {},
             antigravityEnabled: { true }, setAntigravityEnabled: { _ in },
+            copyGeminiKey: { true },
             openDataFolder: {}, about: {}, quit: {})
     }
 
@@ -121,6 +122,29 @@ enum PreviewFixtures {
                       observedAt: cached ? now.addingTimeInterval(-3600) : now)
     }
 
+    static func commandCode(now: Date = Date(), cached: Bool = false) -> ServiceStatus {
+        let reading = CommandCodeUsage.Reading(
+            fiveHour: .init(remaining: 100, resetAt: now.addingTimeInterval(4 * 3600 + 11 * 60)),
+            weekly: .init(remaining: 78, resetAt: now.addingTimeInterval(5 * 86_400 + 16 * 3600)),
+            monthlyCredits: 8.66, planCredits: 10, plan: "Go",
+            periodEnd: now.addingTimeInterval(26 * 86_400 + 3 * 3600), email: "alex.code@example.com")
+        let status = LiveUsageDataSource().commandCodeStatus(reading, now: cached ? now.addingTimeInterval(-3600) : now)
+        return cached ? status.markedStale("snapshot") : status
+    }
+
+    static func gemini(_ state: GeminiKeyStatus.State = .working, now: Date = Date()) -> GeminiKeyStatus {
+        let models = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview",
+                      "gemini-4-neon", "gemini-flash-latest", "gemini-pro-latest", "gemma-4-31b-it"]
+        return GeminiKeyStatus(state: state, models: state == .rejected ? [] : models,
+                               checkedAt: state == .checking ? nil : now.addingTimeInterval(-12 * 60),
+                               keyHint: "AQ.A••••x9Qk", keyID: "preview")
+    }
+
+    static func geminiStore(_ state: GeminiKeyStatus.State = .working, now: Date = Date()) -> UsageStore {
+        UsageStore(services: DemoData.services(now: now), gemini: gemini(state, now: now),
+                   geminiBalance: .init(amount: "$42.50", notedAt: now.addingTimeInterval(-2 * 86_400)))
+    }
+
     static func settingsFace(menuBarProviders: Set<MenuBarProvider> = MenuBarProvider.all,
                              colorMode: MenuBarColors.Mode = .standard) -> some View {
         SettingsFace(settings: settings(menuBarProviders: menuBarProviders, colorMode: colorMode),
@@ -155,7 +179,7 @@ enum PreviewFixtures {
     static func panel(_ store: UsageStore, capture: ClaudeLocalCaptureState = .ready,
                       hideEmail: Bool? = nil) -> some View {
         PopoverView(store: store, onDismiss: {}, onContentHeightChange: { _ in },
-                    settings: settings(capture: capture), appVersion: "1.4.3-personal")
+                    settings: settings(capture: capture), appVersion: "1.4.4-personal")
             .environment(\.hideAccountEmailOverride, hideEmail)
             .frame(width: PopoverMetrics.width, height: 620)
     }
@@ -178,7 +202,7 @@ enum PreviewRenderer {
                 for dark in [true, false] {
                     var height: CGFloat = 0
                     let view = PopoverView(store: store, onDismiss: {}, onContentHeightChange: { height = $0 },
-                                           settings: PreviewFixtures.settings(), appVersion: "1.4.3-personal")
+                                           settings: PreviewFixtures.settings(), appVersion: "1.4.4-personal")
                         .environment(\.hideAccountEmailOverride, hideEmail)
                     snapshot(view, dark: dark, to: directory.appendingPathComponent("\(suffix)-\(dark ? "dark" : "light").png"),
                              measuredHeight: { height })
@@ -218,7 +242,8 @@ enum PreviewRenderer {
             }
         }
         if wanted("menu-bar") {
-            let services = store.services + [PreviewFixtures.antigravity(now: now), PreviewFixtures.openCodeGo(now: now)]
+            let services = store.services + [PreviewFixtures.antigravity(now: now), PreviewFixtures.openCodeGo(now: now),
+                                             PreviewFixtures.commandCode(now: now)]
             let image = MenuBarRenderer.image(services: services, style: .both, remaining: true, now: now)
             if let tiff = image.tiffRepresentation,
                let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
@@ -244,6 +269,25 @@ enum PreviewRenderer {
             let store = PreviewFixtures.store(DemoData.services(now: now) + [PreviewFixtures.antigravity(now: now, cached: cached)])
             for dark in [true, false] {
                 snapshot(PreviewFixtures.panel(store), dark: dark,
+                         to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
+        for cached in [false, true] {
+            let name = cached ? "commandcode-cached" : "commandcode-panel"
+            guard wanted(name) else { continue }
+            // Alone, so the whole card fits the fixed-height preview.
+            let store = PreviewFixtures.store([PreviewFixtures.commandCode(now: now, cached: cached)])
+            for dark in [true, false] {
+                snapshot(PreviewFixtures.panel(store), dark: dark,
+                         to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
+        let geminiExamples: [(String, GeminiKeyStatus.State)] = [
+            ("gemini-panel", .working), ("gemini-rejected", .rejected), ("gemini-unreachable", .unreachable)
+        ]
+        for (name, state) in geminiExamples where wanted(name) {
+            for dark in [true, false] {
+                snapshot(PreviewFixtures.panel(PreviewFixtures.geminiStore(state, now: now)), dark: dark,
                          to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
             }
         }

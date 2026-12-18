@@ -4,6 +4,24 @@ To release: add a `## [x.y.z]` section at the top with a `### English` and a `##
 
 发布新版本时，在最上面加一节 `## [x.y.z]`，分别写 `### English` 和 `### 中文` 两个列表，再推送 `vx.y.z` 标签。这一节会成为 GitHub Release 说明，应用内更新窗口按用户语言显示对应列表。
 
+## [1.4.4-personal]
+
+### English
+
+- Added a Command Code card: 5-hour and weekly limits, the month's remaining credits and when the plan runs out. It reuses the key the Command Code CLI saved, or one you enter; reading usage spends no credits.
+- Added a Gemini API key card: checks the key every 30 minutes by listing models (no tokens used), shows the models it can call, copies the key on click, and keeps a balance you note down yourself.
+- Hidden account emails now keep the first letter and the `.com` ending (or the last character), so accounts stay tell-apart while sharing a screen.
+- Keys entered for Gemini and Command Code are kept in Tiny Usage's data folder, readable only by your account, so updates no longer make them unreadable. Re-enter a Gemini key saved by 1.4.3-personal once.
+- Pasting into the key dialogs works (⌘V no longer beeps), and hovering one Antigravity account in Settings no longer highlights both.
+
+### 中文
+
+- 新增 Command Code 卡片：显示 5 小时、每周额度、本月剩余积分和套餐有效期。复用 Command Code CLI 保存的密钥，也可以自己填写；读取用量不消耗积分。
+- 新增 Gemini API 密钥卡片：每 30 分钟列出一次模型来检查密钥（不消耗 token），显示可调用的模型，点击即可复制密钥，还能记下自己填写的余额。
+- 隐藏账号邮箱时保留首字母和 `.com` 结尾（没有 `.com` 时保留最后一位），共享屏幕时也能分清账号。
+- Gemini 和 Command Code 手动填写的密钥改为保存在 Tiny Usage 数据文件夹里，只有你的账号能读取，更新后不会再读不到。1.4.3-personal 里保存过的 Gemini 密钥需要重新填写一次。
+- 密钥输入框可以正常粘贴（⌘V 不再报错音）；设置里悬停一个 Antigravity 账号时，不会再两个一起高亮。
+
 ## [1.4.3-personal]
 
 ### English

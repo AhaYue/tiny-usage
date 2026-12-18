@@ -100,14 +100,20 @@ final class AccountInfoTests: XCTestCase {
     }
 
     func testAccountEmailPrivacyMasksEmailWhenHidden() {
-        XCTAssertEqual(AccountEmailPrivacy.displayText(for: "me@gmail.com", hidden: false), "me@gmail.com")
-        XCTAssertEqual(AccountEmailPrivacy.displayText(for: "me@gmail.com", hidden: true), "****")
+        XCTAssertEqual(AccountEmailPrivacy.displayText(for: "alex@example.com", hidden: false), "alex@example.com")
+        XCTAssertEqual(AccountEmailPrivacy.displayText(for: "alex@example.com", hidden: true), "a****.com")
+        XCTAssertEqual(AccountEmailPrivacy.displayText(for: "Alex@Example.COM", hidden: true), "A****.COM")
+        // No ".com": only the last character stays.
+        XCTAssertEqual(AccountEmailPrivacy.displayText(for: "alex@mail.io", hidden: true), "a****o")
+        XCTAssertEqual(AccountEmailPrivacy.displayText(for: "a.com", hidden: true), "a****m")
+        XCTAssertEqual(AccountEmailPrivacy.displayText(for: "x", hidden: true), "x****")
+        XCTAssertEqual(AccountEmailPrivacy.displayText(for: "", hidden: true), "****")
 
         let card = ServiceStatus(name: "Codex", iconName: "codex", sessionResetAt: nil, weeklyResetAt: nil,
                                  models: [], isAvailable: true, statusNote: nil,
-                                 account: AccountInfo(plan: "Plus", email: "me@gmail.com"))
-        XCTAssertEqual(card.titleWithAccount(hideEmail: false), "Codex (me@gmail.com)")
-        XCTAssertEqual(card.titleWithAccount(hideEmail: true), "Codex (****)")
+                                 account: AccountInfo(plan: "Plus", email: "alex@example.com"))
+        XCTAssertEqual(card.titleWithAccount(hideEmail: false), "Codex (alex@example.com)")
+        XCTAssertEqual(card.titleWithAccount(hideEmail: true), "Codex (a****.com)")
 
         let noEmail = ServiceStatus(name: "OpenCode Go", iconName: "opencode", sessionResetAt: nil, weeklyResetAt: nil,
                                     models: [], isAvailable: true, statusNote: nil)

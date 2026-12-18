@@ -10,7 +10,7 @@
 
 <p align="center">
   市面上的余额工具，几乎都要点开面板或手动刷新一次；<br>
-  Tiny Usage 把 Claude、Codex、Antigravity 和 OpenCode Go 的额度放进菜单栏，一眼就能看到。
+  Tiny Usage 把 Claude、Codex、Antigravity、OpenCode Go 和 Command Code 的额度放进菜单栏，一眼就能看到。
 </p>
 
 <p align="center">
@@ -52,7 +52,7 @@ brew install --cask ahayue/tap/tiny-usage
 
 如果 macOS 拦截首次启动，前往 **系统设置 → 隐私与安全性 → 仍要打开**。
 
-已登录的 Claude Code、Codex 和已安装的 Antigravity 可以直接使用（未安装时 Antigravity 默认隐藏，可在 **设置 → Antigravity** 手动开启）。OpenCode Go 在 **设置 → OpenCode Go** 接入。
+已登录的 Claude Code、Codex 和已安装的 Antigravity 可以直接使用（未安装时 Antigravity 默认隐藏，可在 **设置 → Antigravity** 手动开启）。OpenCode Go 在 **设置 → OpenCode Go** 接入；已登录 Command Code CLI 时自动显示，也可在 **设置 → Command Code** 改用自己的密钥；Gemini API 密钥在 **设置 → Gemini API** 填写。
 
 ## 功能
 
@@ -69,7 +69,7 @@ brew install --cask ahayue/tap/tiny-usage
 
 Tiny Usage 就是图个省心。抬眼看看还剩多少额度、什么时候重置，就够了。维护范围也就到这儿，说到底就是个破工具。
 
-为了让 App 保持轻量，后续只维护 Claude、Codex、Antigravity 和 OpenCode Go 的额度显示，不接入其他服务或第三方 API 路由，也不提供 API 账户余额查询。
+为了让 App 保持轻量，后续只维护 Claude、Codex、Antigravity、OpenCode Go 和 Command Code 的额度显示，不接入其他服务或第三方 API 路由，也不提供 API 账户余额查询。
 
 ## 用量从哪里来
 
@@ -85,6 +85,8 @@ Tiny Usage 就是图个省心。抬眼看看还剩多少额度、什么时候重
 - **Antigravity 双账号（可选）** 需要 agy 1.5.28 或更高版本。添加前会检查独立登录目录，无需先登录终端。在 **设置 → 添加 Antigravity 账号** 分别登录两个账号，包括当前账号。添加后只显示已添加的账号。agy 将每份登录凭据单独保存在 Tiny Usage 数据目录下仅本人可访问的本地文件中。选择 **断开账号** 可删除对应的独立登录和缓存。
 - **当前账号** 由 `agy login --status` 确认。双账号模式下，菜单栏只显示匹配的账号，打开面板或刷新时重新检测。后台只刷新当前账号，面板顶部的刷新按钮可同时更新两个账号。当前账号排在前面，两张卡片独立执行 `agy usage --json`，不会切换终端登录。邮箱无法核实时丢弃结果，有缓存时标明上次更新时间。
 - **OpenCode Go**：复用 `opencode-go` 的 API key，或填写套餐所在工作区的个人 key。手动填写的 key 存在钥匙串。支持 5 小时、每周和月度额度；点 **打开账单** 可查看工作区充值余额。
+- **Command Code**：复用 `commandcode login` 保存的密钥，或填写自己的密钥。显示 5 小时、每周额度、本月剩余积分和套餐有效期，读取不消耗积分。
+- **Gemini API**：填写一个 Google AI Studio 密钥，保存在 Tiny Usage 数据文件夹里，只有你的账号能读取。每 30 分钟列出一次模型来确认密钥可用，不消耗 token。Google 没有提供查询额度或余额的接口，所以卡片只显示是否可用和可调用的模型，余额可以自己填写一个数记在卡片上；点卡片即可复制密钥。
 
 </details>
 

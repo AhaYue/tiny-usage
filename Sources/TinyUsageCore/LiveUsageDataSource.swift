@@ -13,6 +13,7 @@ final class UsageStore: ObservableObject {
     private var pendingRefresh = false
     private var pendingAuthorization = false
     private var openCodeConfigurationRevision = 0
+    private var commandCodeConfigurationRevision = 0
     private var antigravityConfigurationRevision = 0
 
     @Published private(set) var antigravityAccounts: [AntigravityAccount] = []
@@ -24,12 +25,22 @@ final class UsageStore: ObservableObject {
     private var dueAccounts: Set<String> = []
     private let agyQuery: () -> AntigravityQuery?
 
+    /// The Gemini API key card, apart from `services`: it has no quota, so it stays out of the menu
+    /// bar, the low-quota alerts and the "couldn't fetch" banner. nil = no key saved.
+    @Published var gemini: GeminiKeyStatus?
+    @Published var checkingGemini = false
+    @Published var geminiBalance: GeminiKeyConfiguration.ManualBalance?
+    var geminiRevision = 0
+
     init(services: [ServiceStatus]? = nil, accounts: [AntigravityAccount] = [], currentAgyEmail: String? = nil,
          agyQuery: @escaping () -> AntigravityQuery? = AntigravityQuery.installed,
-         schedule: AdaptiveUsageSchedule = AdaptiveUsageSchedule()) {
+         schedule: AdaptiveUsageSchedule = AdaptiveUsageSchedule(), gemini: GeminiKeyStatus? = nil,
+         geminiBalance: GeminiKeyConfiguration.ManualBalance? = nil) {
+        self.geminiBalance = services == nil ? GeminiKeyConfiguration.balance() : geminiBalance
         let profiles = services == nil && AntigravityConfiguration.isEnabled ? AntigravityAccount.load() : accounts
         self.agyQuery = agyQuery
         self.schedule = schedule
+        self.gemini = services == nil && GeminiKeyConfiguration.isConfigured ? GeminiKeyStatus.load() : gemini
         self.services = services ?? source.initialStatuses(accounts: profiles)
         self.antigravityAccounts = profiles
         self.currentAgyEmail = currentAgyEmail
@@ -137,6 +148,13 @@ final class UsageStore: ObservableObject {
         refresh(force: true)
     }
 
+    func commandCodeConfigurationChanged() {
+        commandCodeConfigurationRevision += 1
+        schedule.remove(CommandCodeConfiguration.name)
+        services.removeAll { $0.name == CommandCodeConfiguration.name }
+        refresh(force: true)
+    }
+
     func antigravityConfigurationChanged() {
         antigravityConfigurationRevision += 1
         identityCheck?.cancel()
@@ -184,6 +202,11 @@ final class UsageStore: ObservableObject {
         if services.first(where: { $0.name == openCode })?.sourceID != OpenCodeGoConfiguration.currentSourceID() {
             schedule.remove(openCode)
         }
+        let commandCode = CommandCodeConfiguration.name
+        if services.first(where: { $0.name == commandCode })?.sourceID != CommandCodeConfiguration.currentSourceID() {
+            schedule.remove(commandCode)
+        }
+        let commandCodeRevision = commandCodeConfigurationRevision
         let skip = schedule.skipped(now: now, manual: force || userInitiated)
         let openCodeRevision = openCodeConfigurationRevision
         let antigravityRevision = antigravityConfigurationRevision
@@ -217,10 +240,15 @@ final class UsageStore: ObservableObject {
                 }
             }
             let currentOpenCodeID = OpenCodeGoConfiguration.currentSourceID()
+            let currentCommandCodeID = CommandCodeConfiguration.currentSourceID()
             let current = result.filter {
                 if $0.name == openCode {
                     return openCodeConfigurationRevision == openCodeRevision &&
                         currentOpenCodeID != nil && $0.sourceID == currentOpenCodeID
+                }
+                if $0.name == commandCode {
+                    return commandCodeConfigurationRevision == commandCodeRevision &&
+                        currentCommandCodeID != nil && $0.sourceID == currentCommandCodeID
                 }
                 if $0.name == antigravity {
                     return antigravityConfigurationRevision == antigravityRevision && AntigravityConfiguration.isEnabled
@@ -264,7 +292,7 @@ struct LiveUsageDataSource {
         let claudeAccount = Self.claudeAccount(configFile: ClaudeStatusLineHook.claudeConfigFile)
         let agy = accounts.isEmpty ? [antigravityCachedStatus()].compactMap { $0 } : accounts.map { $0.cachedStatus() }
         return [claudePrimarySnapshot(account: claudeAccount), codexSnapshotOrFallback()]
-            + agy + [openCodeGoCachedStatus()].compactMap { $0 }
+            + agy + [openCodeGoCachedStatus(), commandCodeCachedStatus()].compactMap { $0 }
     }
 
     static func fallbackServices() -> [ServiceStatus] {
@@ -366,6 +394,18 @@ struct LiveUsageDataSource {
                         return [result].compactMap { $0 }
                     }
                     return [self.openCodeGoCachedStatus()].compactMap { $0 }
+                }
+            }
+            if CommandCodeConfiguration.mode != .disabled {
+                group.addTask {
+                    if skip.contains(CommandCodeConfiguration.name) {
+                        return [self.commandCodeCachedStatus()].compactMap { $0 }
+                    }
+                    // Three requests in a row (who, then credits and plan together).
+                    if let result = await withTimeout(seconds: 14, operation: { await fetchCommandCode() }) {
+                        return [result].compactMap { $0 }
+                    }
+                    return [self.commandCodeCachedStatus()].compactMap { $0 }
                 }
             }
 

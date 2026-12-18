@@ -143,6 +143,11 @@ enum MenuBarRenderer {
                     .map { "\($0)%" } ?? L("unknown")
                 line += " · " + (remaining ? L("Monthly \(month) left") : L("Monthly \(month) used"))
             }
+            if service.name == CommandCodeConfiguration.name, service.monthlyRemainingPercent != nil {
+                let credits = displayedPercent(remaining: service.monthlyRemainingPercent, showRemaining: remaining)
+                    .map { "\($0)%" } ?? L("unknown")
+                line += " · " + (remaining ? L("Credits \(credits) left") : L("Credits \(credits) used"))
+            }
             return service.isStale ? line + " · " + L("out of date") : line
         }.joined(separator: "\n")
     }

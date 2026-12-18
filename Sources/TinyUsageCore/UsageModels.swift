@@ -190,7 +190,22 @@ enum AccountEmailPrivacy {
     static let maskedText = "****"
 
     static func displayText(for email: String, hidden: Bool) -> String {
-        hidden ? maskedText : email
+        hidden ? masked(email) : email
+    }
+
+    /// Enough to tell two logins apart while sharing a screen, not enough to read the address:
+    /// the first letter, then ".com" when it ends so, otherwise its last character.
+    /// "alex@example.com" → "a****.com", "alex@mail.io" → "a****o".
+    static func masked(_ email: String) -> String {
+        let text = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = text.first else { return maskedText }
+        let tail: Substring
+        if text.count > 5, text.lowercased().hasSuffix(".com") {
+            tail = text.suffix(4)
+        } else {
+            tail = text.count > 1 ? text.suffix(1) : ""
+        }
+        return "\(first)\(maskedText)\(tail)"
     }
 }
 
@@ -240,7 +255,8 @@ enum ModelWindow {
 /// The single top→bottom display order for the services, read by BOTH the popover cards
 /// (`PopoverView.contentView`) and the menu bar. Keeping it in one place is load-bearing: when
 /// the two defined the order independently they drifted, and a dot lined up with the wrong card.
-let serviceDisplayOrder = ["Claude", "Codex", AntigravityConfiguration.name, OpenCodeGoConfiguration.name]
+let serviceDisplayOrder = ["Claude", "Codex", AntigravityConfiguration.name, OpenCodeGoConfiguration.name,
+                           CommandCodeConfiguration.name]
 
 extension Array where Element == ServiceStatus {
     /// Sorted into the canonical display order (Claude, Codex); unknown names last.
@@ -348,6 +364,10 @@ struct ModelStatus: Identifiable {
     var displayValueRowName: String {
         if AppLanguage.matches(name, key: "Spending") { return L("Spending") }
         if AppLanguage.matches(name, key: "Credit balance") { return L("Credit balance") }
+        for key in [Self.commandCodeCreditsRow, Self.commandCodePurchasedRow, Self.commandCodeValidUntilRow]
+            where AppLanguage.matches(name, key: key) {
+            return AppLanguage.current.text(forKey: key)
+        }
         if symbol == "cloud" {
             for language in [AppLanguage.english, .simplifiedChinese] {
                 let label = language.text("Cloud credit")
@@ -360,6 +380,8 @@ struct ModelStatus: Identifiable {
     }
 
     var displayValueRowText: String? {
+        // A date row reads in the language shown now, not the one the reading was taken in.
+        if symbol == "calendar", let resetAt { return resetAt.formatted(.dateTime.month(.abbreviated).day()) }
         guard let valueText, AppLanguage.matches(name, key: "Credit balance") else { return valueText }
         if AppLanguage.matches(valueText, key: "Unlimited") { return L("Unlimited") }
         for language in [AppLanguage.english, .simplifiedChinese] {

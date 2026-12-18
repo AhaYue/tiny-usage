@@ -200,3 +200,54 @@
 "Antigravity CLI" = "Antigravity CLI";
 "Install Antigravity or agy CLI to read quota." = "请安装 Antigravity 或 agy CLI 以读取配额。";
 "Open Antigravity or sign in with agy in Terminal." = "请打开 Antigravity，或在终端运行 agy 登录。";
+
+/* Gemini API key card */
+"Enter a Google AI Studio API key. Tiny Usage checks it every 30 minutes by listing models, which uses no tokens. The key stays in Tiny Usage’s data folder, readable only by your account." = "填写 Google AI Studio 的 API 密钥。Tiny Usage 每 30 分钟列出一次模型来检查它，不消耗 token。密钥保存在 Tiny Usage 的数据文件夹里，只有你的账号能读取。";
+"Gemini API key" = "Gemini API 密钥";
+"Remove key" = "移除密钥";
+"Open AI Studio" = "打开 AI Studio";
+"Checks the key every 30 minutes." = "每 30 分钟检查一次密钥。";
+"Enter a Gemini API key" = "输入 Gemini API 密钥";
+"Couldn't save the Gemini API key" = "无法保存 Gemini API 密钥";
+"Couldn't remove the Gemini API key" = "无法移除 Gemini API 密钥";
+"Click to copy the key" = "点击复制密钥";
+"Copy the Gemini API key" = "复制 Gemini API 密钥";
+"Copy" = "复制";
+"Copied" = "已复制";
+"Couldn't copy" = "复制失败";
+"Checking" = "检查中";
+"Working" = "可用";
+"Key rejected" = "密钥无效";
+"Can't connect" = "连不上";
+"Key unreadable" = "读不到密钥";
+"Google rejected this key." = "Google 拒绝了这个密钥。";
+"Enter the key again once." = "请重新填写一次密钥。";
+"Change key" = "更换密钥";
+"%lld models" = "%lld 个模型";
+"Balance" = "余额";
+"Noted %@" = "%@记录";
+"Entered by you. Click to change." = "由你自己填写，点击修改。";
+"Leave empty to keep the current key" = "留空则保持当前密钥";
+"Optional, e.g. $50" = "可选，例如 $50";
+"API key" = "API 密钥";
+"Balance (entered by you)" = "余额（自己填写）";
+
+/* Command Code */
+"Command Code usage" = "Command Code 用量";
+"Couldn't find a Command Code key" = "找不到 Command Code 密钥";
+"Command Code rejected the key" = "Command Code 拒绝了此密钥";
+"Command Code usage is temporarily unavailable" = "暂时无法读取 Command Code 配额";
+"Enter a Command Code key" = "输入 Command Code 密钥";
+"Couldn't save the Command Code key" = "无法保存 Command Code 密钥";
+"Couldn't remove the Command Code key" = "无法移除 Command Code 密钥";
+"Configure Command Code" = "配置 Command Code";
+"Use the key Command Code CLI saved when you signed in, or enter one of your own. Reading usage spends no credits." = "使用 Command Code CLI 登录时保存的密钥，或填写你自己的密钥。读取用量不消耗积分。";
+"Use CLI key" = "使用 CLI 密钥";
+"The key stays in Tiny Usage’s data folder, readable only by your account." = "密钥保存在 Tiny Usage 的数据文件夹里，只有你的账号能读取。";
+"Reads the Command Code CLI key or your own." = "读取 CLI 密钥或你自己的密钥。";
+"Credits" = "积分";
+"Credits left" = "剩余积分";
+"Purchased credits" = "另购积分";
+"Valid until" = "有效期至";
+"Credits %@ left" = "积分剩余 %@";
+"Credits %@ used" = "积分已用 %@";

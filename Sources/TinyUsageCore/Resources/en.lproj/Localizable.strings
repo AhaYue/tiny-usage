@@ -200,3 +200,54 @@
 "Antigravity CLI" = "Antigravity CLI";
 "Install Antigravity or agy CLI to read quota." = "Install Antigravity or agy CLI to read quota.";
 "Open Antigravity or sign in with agy in Terminal." = "Open Antigravity or sign in with agy in Terminal.";
+
+/* Gemini API key card */
+"Enter a Google AI Studio API key. Tiny Usage checks it every 30 minutes by listing models, which uses no tokens. The key stays in Tiny Usage’s data folder, readable only by your account." = "Enter a Google AI Studio API key. Tiny Usage checks it every 30 minutes by listing models, which uses no tokens. The key stays in Tiny Usage’s data folder, readable only by your account.";
+"Gemini API key" = "Gemini API key";
+"Remove key" = "Remove key";
+"Open AI Studio" = "Open AI Studio";
+"Checks the key every 30 minutes." = "Checks the key every 30 minutes.";
+"Enter a Gemini API key" = "Enter a Gemini API key";
+"Couldn't save the Gemini API key" = "Couldn't save the Gemini API key";
+"Couldn't remove the Gemini API key" = "Couldn't remove the Gemini API key";
+"Click to copy the key" = "Click to copy the key";
+"Copy the Gemini API key" = "Copy the Gemini API key";
+"Copy" = "Copy";
+"Copied" = "Copied";
+"Couldn't copy" = "Couldn't copy";
+"Checking" = "Checking";
+"Working" = "Working";
+"Key rejected" = "Key rejected";
+"Can't connect" = "Can't connect";
+"Key unreadable" = "Key unreadable";
+"Google rejected this key." = "Google rejected this key.";
+"Enter the key again once." = "Enter the key again once.";
+"Change key" = "Change key";
+"%lld models" = "%lld models";
+"Balance" = "Balance";
+"Noted %@" = "Noted %@";
+"Entered by you. Click to change." = "Entered by you. Click to change.";
+"Leave empty to keep the current key" = "Leave empty to keep the current key";
+"Optional, e.g. $50" = "Optional, e.g. $50";
+"API key" = "API key";
+"Balance (entered by you)" = "Balance (entered by you)";
+
+/* Command Code */
+"Command Code usage" = "Command Code usage";
+"Couldn't find a Command Code key" = "Couldn't find a Command Code key";
+"Command Code rejected the key" = "Command Code rejected the key";
+"Command Code usage is temporarily unavailable" = "Command Code usage is temporarily unavailable";
+"Enter a Command Code key" = "Enter a Command Code key";
+"Couldn't save the Command Code key" = "Couldn't save the Command Code key";
+"Couldn't remove the Command Code key" = "Couldn't remove the Command Code key";
+"Configure Command Code" = "Configure Command Code";
+"Use the key Command Code CLI saved when you signed in, or enter one of your own. Reading usage spends no credits." = "Use the key Command Code CLI saved when you signed in, or enter one of your own. Reading usage spends no credits.";
+"Use CLI key" = "Use CLI key";
+"The key stays in Tiny Usage’s data folder, readable only by your account." = "The key stays in Tiny Usage’s data folder, readable only by your account.";
+"Reads the Command Code CLI key or your own." = "Reads the Command Code CLI key or your own.";
+"Credits" = "Credits";
+"Credits left" = "Credits left";
+"Purchased credits" = "Purchased credits";
+"Valid until" = "Valid until";
+"Credits %@ left" = "Credits %@ left";
+"Credits %@ used" = "Credits %@ used";

@@ -10,7 +10,7 @@
 
 <p align="center">
   Most quota tools make you open a panel or hit refresh;<br>
-  Tiny Usage puts Claude, Codex, Antigravity, and OpenCode Go quotas in the menu bar — one glance is enough.
+  Tiny Usage puts Claude, Codex, Antigravity, OpenCode Go, and Command Code quotas in the menu bar — one glance is enough.
 </p>
 
 <p align="center">
@@ -52,7 +52,7 @@ Or [download the DMG](https://github.com/AhaYue/tiny-usage/releases/latest/downl
 
 If macOS blocks the first launch, go to **System Settings → Privacy & Security → Open Anyway**.
 
-Use your existing Claude Code and Codex logins. Antigravity turns on automatically if installed (otherwise hidden by default and toggleable in **Settings → Antigravity**). To connect OpenCode Go, open **Settings → OpenCode Go**.
+Use your existing Claude Code and Codex logins. Antigravity turns on automatically if installed (otherwise hidden by default and toggleable in **Settings → Antigravity**). To connect OpenCode Go, open **Settings → OpenCode Go**. Command Code shows up on its own when its CLI is signed in; to use another key, open **Settings → Command Code**. To add a Gemini API key, open **Settings → Gemini API**.
 
 ## Features
 
@@ -69,7 +69,7 @@ Use your existing Claude Code and Codex logins. Antigravity turns on automatical
 
 I built Tiny Usage for a little peace of mind. I can glance at the menu bar to see how much quota I have left and when it resets. That’s as far as I plan to take it. It’s just a scrappy little tool.
 
-To keep the app lightweight, I’ll continue to support quota tracking for Claude, Codex, Antigravity, and OpenCode Go only. I won’t add other providers, third-party API routers, or API account balance checks.
+To keep the app lightweight, I’ll continue to support quota tracking for Claude, Codex, Antigravity, OpenCode Go, and Command Code only. I won’t add other providers, third-party API routers, or API account balance checks.
 
 ## How Tiny Usage reads your quota
 
@@ -85,6 +85,8 @@ No sign-up required. Your Mac queries providers directly. Tiny Usage has no back
 - **Two Antigravity accounts (optional)** require agy 1.5.28 or later. Tiny Usage checks the private login folder before sign-in, even when Terminal is signed out. Use **Settings → Add Antigravity account** once for each account, including your current one. Only added accounts appear. agy saves each login in its own private local file inside the Tiny Usage data folder. **Disconnect account** removes that separate login and its cached usage.
 - **Current in agy** follows `agy login --status`. In this mode the menu bar shows only the matching account. Opening the panel or refreshing checks again. Background refreshes update only the current account. The refresh button at the top of the panel updates both. The current account appears first, and each card runs `agy usage --json` independently without switching the terminal login. Unverified readings are discarded. Cached readings show their last update time.
 - **OpenCode Go**: Reuse the `opencode-go` API key or enter a personal key for the subscription’s workspace. Manually entered keys are stored in Keychain. See 5-hour, weekly, and monthly limits, or click **Open billing** for the workspace credit balance.
+- **Command Code**: Reuse the key `commandcode login` saved, or enter your own. See 5-hour and weekly limits, the month’s remaining credits, and when the plan period ends. Reading them spends no credits.
+- **Gemini API**: Enter one Google AI Studio key, kept in Tiny Usage’s data folder and readable only by your account. Every 30 minutes Tiny Usage lists models to confirm the key works, which uses no tokens. Google offers no API for quota or balance, so the card shows only whether the key works and which models it can call, plus a balance you can note down yourself; click the card to copy the key.
 
 </details>
 

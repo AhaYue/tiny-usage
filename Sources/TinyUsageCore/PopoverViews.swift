@@ -141,7 +141,8 @@ struct PopoverView: View {
         service.name == "Claude" || service.name.hasPrefix("Claude ") ||
         service.name == "Codex" || service.name.hasPrefix("Codex ") ||
         service.iconName == AntigravityConfiguration.iconName ||
-        service.name == OpenCodeGoConfiguration.name
+        service.name == OpenCodeGoConfiguration.name ||
+        service.name == CommandCodeConfiguration.name
     }
 
     /// Primary Claude/Codex services that returned nothing at all — no live data, no snapshot. They
@@ -163,7 +164,7 @@ struct PopoverView: View {
         let visible = store.services
             .filter { ($0.isAvailable || $0.isStale) && Self.supported($0) }
         let setup = Self.needsSetup(store.services)
-        if !visible.isEmpty || !setup.isEmpty {
+        if !visible.isEmpty || !setup.isEmpty || store.gemini != nil {
             // Each provider is its own card — the card border carries the hierarchy, so there are
             // no dividers or rails between them (design v2.9).
             VStack(spacing: 11) {
@@ -172,7 +173,8 @@ struct PopoverView: View {
                     if service.isAvailable || service.isStale {
                         ServiceCard(service: service, now: now, recovery: recovery,
                                     onAuthorize: recovery == nil ? resetHint(for: service) : nil,
-                                    onConfigureOpenCode: service.name == OpenCodeGoConfiguration.name ? settings.configureOpenCodeGo : nil,
+                                    onConfigureOpenCode: service.name == OpenCodeGoConfiguration.name ? settings.configureOpenCodeGo
+                                        : service.name == CommandCodeConfiguration.name ? settings.configureCommandCode : nil,
                                     agy: store.antigravityAccounts.first(where: { $0.matches(service) }).map { account in
                                         AntigravityCardAction(current: account.email == store.currentAgyEmail,
                                             refreshing: store.refreshingAgy.contains(account.id),
@@ -182,6 +184,10 @@ struct PopoverView: View {
                         SetupCard(service: service, settings: settings, recovery: recovery,
                                   refreshing: store.isRefreshing)
                     }
+                }
+                if let gemini = store.gemini {
+                    GeminiKeyCard(status: gemini, balance: store.geminiBalance, checking: store.checkingGemini, now: now,
+                                  copyKey: settings.copyGeminiKey, configure: settings.configureGemini)
                 }
             }
             .padding([.top, .horizontal], PopoverMetrics.cardInset)
@@ -282,6 +288,9 @@ struct PopoverSettings {
     var connectAgy: () -> Void = {}
     var disconnectAgy: (AntigravityAccount) -> Void = { _ in }
     var configureOpenCodeGo: () -> Void = {}
+    var configureCommandCode: () -> Void = {}
+    var configureGemini: () -> Void = {}
+    var copyGeminiKey: () -> Bool = { false }
     var openDataFolder: () -> Void
     var about: () -> Void
     /// False in dev builds without a feed, where the row is hidden.
@@ -369,7 +378,7 @@ struct SettingsFace: View {
                     ForEach(accounts) { account in
                         row("person.crop.circle.badge.minus", L("Disconnect account"),
                             AccountEmailPrivacy.displayText(for: account.email, hidden: hideAccountEmail),
-                            action: { settings.disconnectAgy(account) })
+                            hoverID: account.id.uuidString, action: { settings.disconnectAgy(account) })
                             .disabled(connecting)
                     }
                     if accounts.count < 2 {
@@ -381,6 +390,10 @@ struct SettingsFace: View {
                 }
                 row(OpenCodeGoConfiguration.iconName, OpenCodeGoConfiguration.name, L("Manage the key for Go quotas."), brandIcon: true,
                     action: settings.configureOpenCodeGo)
+                row(CommandCodeConfiguration.iconName, CommandCodeConfiguration.name, L("Reads the Command Code CLI key or your own."),
+                    brandIcon: true, action: settings.configureCommandCode)
+                row(GeminiKeyConfiguration.iconName, GeminiKeyConfiguration.name, L("Checks the key every 30 minutes."),
+                    brandIcon: true, action: settings.configureGemini)
 
                 switchRow("power", L("Launch at login"), L("Opens Tiny Usage after you log in."),
                           isOn: flags.launchAtLogin) { _ in settings.toggleLaunchAtLogin() }
@@ -571,10 +584,12 @@ struct SettingsFace: View {
     }
 
     /// One action. `shortcut` shows the key that does the same thing without opening this screen.
+    /// `hoverID` tells apart rows that share a title — the two "Disconnect account" rows.
     private func row(_ symbol: String, _ title: String, _ subtitle: String?,
-                     shortcut: String? = nil, brandIcon: Bool = false,
+                     shortcut: String? = nil, brandIcon: Bool = false, hoverID: String? = nil,
                      action: @escaping () -> Void) -> some View {
-        Button {
+        let key = hoverID ?? title
+        return Button {
             action()
             reload()
         } label: {
@@ -612,12 +627,12 @@ struct SettingsFace: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(hovered == title ? Color.primary.opacity(0.06) : .clear)
+            .background(hovered == key ? Color.primary.opacity(0.06) : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .pointingHandCursor()
-        .onHover { hovered = $0 ? title : (hovered == title ? nil : hovered) }
+        .onHover { hovered = $0 ? key : (hovered == key ? nil : hovered) }
     }
 }
 
@@ -792,7 +807,7 @@ struct PopoverBackdrop: View {
     }
 }
 
-private struct PopoverCardSurface: ViewModifier {
+struct PopoverCardSurface: ViewModifier {
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
@@ -922,11 +937,13 @@ struct ServiceCard: View {
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                 if let onConfigureOpenCode, let note = service.statusNote,
-                   note == OpenCodeGoUsage.rejectedKeyNote || note == OpenCodeGoUsage.permissionNote {
+                   note == OpenCodeGoUsage.rejectedKeyNote || note == OpenCodeGoUsage.permissionNote
+                    || note == CommandCodeUsage.rejectedKeyNote {
                     Text(AppLanguage.current.text(forKey: note))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                    Button(L("Configure OpenCode Go"), action: onConfigureOpenCode)
+                    Button(service.name == CommandCodeConfiguration.name ? L("Configure Command Code") : L("Configure OpenCode Go"),
+                           action: onConfigureOpenCode)
                         .controlSize(.small)
                 }
             } else if let onAuthorize {
@@ -1044,13 +1061,18 @@ struct ServiceCard: View {
             if service.name == OpenCodeGoConfiguration.name {
                 panels[0].showsAllWindows = true
                 panels[0].monthly = service.monthlyRemainingPercent.map { ($0, service.monthlyResetAt) }
+            } else if service.name == CommandCodeConfiguration.name {
+                panels[0].showsAllWindows = true
+                panels[0].monthly = service.monthlyRemainingPercent.map { ($0, service.monthlyResetAt) }
+                panels[0].monthlyLabel = L("Credits")
             }
         }
         return panels
     }
 
     private var quotaPanels: [PanelData] {
-        guard hasServiceQuotas || service.name == OpenCodeGoConfiguration.name || agy != nil else { return [] }
+        guard hasServiceQuotas || service.name == OpenCodeGoConfiguration.name
+                || service.name == CommandCodeConfiguration.name || agy != nil else { return [] }
         return [PanelData(title: service.providerTitle, iconName: service.iconName,
                           session: service.sessionRemainingPercent.map { ($0, service.sessionResetAt) },
                           weekly: service.weeklyRemainingPercent.map { ($0, service.weeklyResetAt) },
@@ -1154,6 +1176,8 @@ struct PanelData {
     var observedAt: Date? = nil
     var showsAllWindows = false
     var monthly: (percent: Int, resetAt: Date?)? = nil
+    /// The third window's name: "Monthly" for OpenCode Go, "Credits" for Command Code.
+    var monthlyLabel: String? = nil
 
     /// A plan with one long window and no session (Codex Go's 30 days) shows it where the session
     /// sits — the big number, the clock and the face — instead of an empty corner above a capsule.
@@ -1201,7 +1225,7 @@ struct ProviderPanel: View {
                     quotaRow(label: panel.weeklyLabel, reading: panel.weekly, locked: false)
                 }
                 if panel.showsAllWindows {
-                    quotaRow(label: L("Monthly"), reading: panel.monthly, locked: false)
+                    quotaRow(label: panel.monthlyLabel ?? L("Monthly"), reading: panel.monthly, locked: false)
                 } else if panel.session == nil && panel.weekly == nil {
                     Text(L("No quota data"))
                         .font(.system(size: 11))
@@ -1507,6 +1531,17 @@ struct SetupCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Button(L("Configure OpenCode Go"), action: settings.configureOpenCodeGo)
                     .controlSize(.small)
+            } else if service.name == CommandCodeConfiguration.name {
+                Text(AppLanguage.current.text(forKey: service.statusNote ?? CommandCodeUsage.unavailableNote))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button(refreshing ? L("Reading…") : L("Refresh"), action: settings.refresh)
+                        .disabled(refreshing)
+                    Button(L("Configure Command Code"), action: settings.configureCommandCode)
+                }
+                .controlSize(.small)
             } else {
                 Text(L("Waiting for Codex local usage to update."))
                     .font(.system(size: 11))

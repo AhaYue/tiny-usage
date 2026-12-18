@@ -38,7 +38,7 @@ final class MenuBarRendererTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        XCTAssertEqual(MenuBarProvider.selection(in: defaults), [.claude, .codex, .antigravity, .openCodeGo])
+        XCTAssertEqual(MenuBarProvider.selection(in: defaults), [.claude, .codex, .antigravity, .openCodeGo, .commandCode])
         MenuBarProvider.save([.codex, .antigravity, .openCodeGo], in: defaults)
         let reloaded = try XCTUnwrap(UserDefaults(suiteName: suite))
         XCTAssertEqual(MenuBarProvider.selection(in: reloaded), [.codex, .antigravity, .openCodeGo])

@@ -53,6 +53,15 @@ import SwiftUI
 #Preview("OpenCode Go · 缓存用量") {
     PreviewFixtures.panel(PreviewFixtures.store([PreviewFixtures.openCodeGo(cached: true)]))
 }
+#Preview("面板 · Command Code") {
+    PreviewFixtures.panel(PreviewFixtures.store(DemoData.services() + [PreviewFixtures.commandCode()]))
+}
+#Preview("Command Code · 缓存用量") {
+    PreviewFixtures.panel(PreviewFixtures.store([PreviewFixtures.commandCode(cached: true)]))
+}
+#Preview("面板 · Gemini API") { PreviewFixtures.panel(PreviewFixtures.geminiStore()) }
+#Preview("Gemini API · 密钥无效") { PreviewFixtures.panel(PreviewFixtures.geminiStore(.rejected)) }
+#Preview("Gemini API · 连不上") { PreviewFixtures.panel(PreviewFixtures.geminiStore(.unreachable)) }
 #Preview("设置 · 自定义菜单栏配色") {
     ScrollView { PreviewFixtures.settingsFace(colorMode: .custom) }
         .frame(width: PopoverMetrics.width, height: 620)
