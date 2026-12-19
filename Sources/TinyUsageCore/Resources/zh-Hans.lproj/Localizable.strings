@@ -274,3 +274,16 @@
 "Show emails and API address" = "显示邮箱和 API 地址";
 "Hide emails and API address" = "隐藏邮箱和 API 地址";
 "Leave empty to keep the hidden address" = "留空保留已隐藏的地址";
+"Widget size" = "组件大小";
+"Small" = "小组件";
+"Medium" = "中组件";
+"Move Earlier" = "往前移";
+"Move Later" = "往后移";
+"Reset Layout" = "恢复默认排列";
+"Panel layout" = "面板布局";
+"One column" = "单列";
+"Two columns" = "双列";
+"Two columns with small cards." = "有小组件时排成两列。";
+"Every card full width." = "每张卡片占满整行。";
+"Always the wide panel." = "面板始终加宽。";
+"Current" = "当前";

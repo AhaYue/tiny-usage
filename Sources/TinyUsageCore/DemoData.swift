@@ -132,6 +132,27 @@ enum PreviewFixtures {
         return cached ? status.markedStale("snapshot") : status
     }
 
+    /// Every card at once, for the widget grid: one Claude, two Codex, two Antigravity, OpenCode Go,
+    /// Command Code and both API keys.
+    static func allCards(now: Date = Date()) -> UsageStore {
+        let codex = codexAccounts(now: now)
+        let agy = agyAccounts(now: now)
+        let store = UsageStore(services: [DemoData.services(now: now)[0]] + codex.services + agy.services
+                                   .filter { $0.iconName == AntigravityConfiguration.iconName }
+                                   + [openCodeGo(now: now), commandCode(now: now)],
+                               accounts: agy.antigravityAccounts, currentAgyEmail: agy.currentAgyEmail,
+                               currentCodexID: "work", gemini: gemini(now: now),
+                               geminiBalance: .init(amount: "$42.50", notedAt: now.addingTimeInterval(-2 * 86_400)))
+        store.openAI = codex.openAI
+        return store
+    }
+
+    /// Every card of `allCards` as a small widget.
+    static var allSmall: PanelArrangement {
+        let ids = allCards().services.map { PanelCardID.service($0.name) } + [PanelCardID.openAI, PanelCardID.gemini]
+        return PanelArrangement(sizes: Dictionary(ids.map { ($0, .small) }, uniquingKeysWith: { first, _ in first }))
+    }
+
     static func codexAccounts(now: Date = Date()) -> UsageStore {
         let main = DemoData.services(now: now)[1].replacingAccount(
             AccountInfo(plan: "Plus", email: "alex.dev@example.com", id: "personal"))
@@ -221,13 +242,31 @@ enum PreviewFixtures {
         ]
     }
 
-    /// The real popover with a fixed size, for previews (AppKit sizes it in the app).
+    /// The real popover with a fixed height, for previews (AppKit sizes it in the app).
     static func panel(_ store: UsageStore, capture: ClaudeLocalCaptureState = .ready,
                       hideEmail: Bool? = nil) -> some View {
-        PopoverView(store: store, onDismiss: {}, onContentHeightChange: { _ in },
-                    settings: settings(capture: capture), appVersion: "1.4.4-personal")
+        PanelPreview(store: store, capture: capture, hideEmail: hideEmail)
+    }
+}
+
+/// The popover sized as the app sizes the panel: as wide as it asks to be (one column or two) and,
+/// without a fixed height, as tall as it reports.
+struct PanelPreview: View {
+    let store: UsageStore
+    var capture: ClaudeLocalCaptureState = .ready
+    var hideEmail: Bool? = nil
+    var arrangement: PanelArrangement? = nil
+    var columns: PanelColumns? = nil
+    var height: CGFloat? = 620
+    @State private var width = PopoverMetrics.width
+    @State private var reportedHeight: CGFloat = 0
+
+    var body: some View {
+        PopoverView(store: store, onDismiss: {}, onContentHeightChange: { reportedHeight = $0 },
+                    onContentWidthChange: { width = $0 }, settings: PreviewFixtures.settings(capture: capture),
+                    appVersion: "1.4.6-personal", arrangementOverride: arrangement, columnsOverride: columns)
             .environment(\.hideAccountEmailOverride, hideEmail)
-            .frame(width: PopoverMetrics.width, height: 620)
+            .frame(width: width, height: height ?? min(PopoverMetrics.maxHeight, max(120, reportedHeight)))
     }
 }
 
@@ -242,16 +281,12 @@ enum PreviewRenderer {
         func wanted(_ name: String) -> Bool { filter.map { name.contains($0) } ?? true }
         let now = Date()
 
-        // The real popover, quota face. Its height is whatever it reports, as in the app.
+        // The real popover, quota face. Its size is whatever it reports, as in the app.
         if wanted("panel") {
             for (suffix, hideEmail) in [("panel", false), ("panel-hidden-email", true)] where wanted(suffix) {
                 for dark in [true, false] {
-                    var height: CGFloat = 0
-                    let view = PopoverView(store: store, onDismiss: {}, onContentHeightChange: { height = $0 },
-                                           settings: PreviewFixtures.settings(), appVersion: "1.4.4-personal")
-                        .environment(\.hideAccountEmailOverride, hideEmail)
-                    snapshot(view, dark: dark, to: directory.appendingPathComponent("\(suffix)-\(dark ? "dark" : "light").png"),
-                             measuredHeight: { height })
+                    snapshot(PanelPreview(store: store, hideEmail: hideEmail, height: nil), dark: dark,
+                             to: directory.appendingPathComponent("\(suffix)-\(dark ? "dark" : "light").png"), ownSize: true)
                 }
             }
         }
@@ -296,10 +331,25 @@ enum PreviewRenderer {
                 try? png.write(to: directory.appendingPathComponent("menu-bar.png"))
             }
         }
+        // The widget grid: the default sizes (one account a row, two accounts side by side), every
+        // card small, and the same cards pinned to one column.
+        let grids: [(String, PanelArrangement, PanelColumns?)] = [
+            ("panel-widgets", PanelArrangement(), nil),
+            ("panel-widgets-small", PreviewFixtures.allSmall, nil),
+            ("panel-widgets-one-column", PanelArrangement(), .one)
+        ]
+        for (name, arrangement, columns) in grids where wanted(name) {
+            for dark in [true, false] {
+                snapshot(PanelPreview(store: PreviewFixtures.allCards(now: now), arrangement: arrangement,
+                                      columns: columns, height: nil),
+                         dark: dark, to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"), ownSize: true)
+            }
+        }
         for name in ["codex-accounts", "codex-accounts-hidden"] where wanted(name) {
             for dark in [true, false] {
                 let view = PreviewFixtures.panel(PreviewFixtures.codexAccounts(now: now), hideEmail: name.hasSuffix("-hidden"))
-                snapshot(view, dark: dark, to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+                snapshot(view, dark: dark, to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"),
+                         ownSize: true)
             }
         }
         for name in ["agy-accounts", "agy-unverified", "agy-settings", "agy-settings-add"] where wanted(name) {
@@ -311,7 +361,7 @@ enum PreviewRenderer {
                     snapshot(SettingsFace(settings: PreviewFixtures.settings(), language: .constant(AppLanguage.current),
                                           accounts: accounts, onBack: {}).background(PopoverBackdrop()), dark: dark, to: url)
                 } else {
-                    snapshot(PreviewFixtures.panel(store, hideEmail: name == "agy-unverified"), dark: dark, to: url)
+                    snapshot(PreviewFixtures.panel(store, hideEmail: name == "agy-unverified"), dark: dark, to: url, ownSize: true)
                 }
             }
         }
@@ -321,7 +371,7 @@ enum PreviewRenderer {
             let store = PreviewFixtures.store(DemoData.services(now: now) + [PreviewFixtures.antigravity(now: now, cached: cached)])
             for dark in [true, false] {
                 snapshot(PreviewFixtures.panel(store), dark: dark,
-                         to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+                         to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"), ownSize: true)
             }
         }
         for cached in [false, true] {
@@ -331,7 +381,7 @@ enum PreviewRenderer {
             let store = PreviewFixtures.store([PreviewFixtures.commandCode(now: now, cached: cached)])
             for dark in [true, false] {
                 snapshot(PreviewFixtures.panel(store), dark: dark,
-                         to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+                         to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"), ownSize: true)
             }
         }
         for name in ["openai-multiplier", "openai-official", "openai-quota", "openai-rejected", "openai-unavailable"] where wanted(name) {
@@ -346,7 +396,7 @@ enum PreviewRenderer {
         for (name, state) in geminiExamples where wanted(name) {
             for dark in [true, false] {
                 snapshot(PreviewFixtures.panel(PreviewFixtures.geminiStore(state, now: now)), dark: dark,
-                         to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+                         to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"), ownSize: true)
             }
         }
         for cached in [false, true] {
@@ -355,31 +405,30 @@ enum PreviewRenderer {
             let store = PreviewFixtures.store(DemoData.services(now: now) + [PreviewFixtures.openCodeGo(now: now, cached: cached)])
             for dark in [true, false] {
                 snapshot(PreviewFixtures.panel(store), dark: dark,
-                         to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+                         to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"), ownSize: true)
             }
         }
     }
 
     /// Hosts the view in an offscreen window (ImageRenderer drops native AppKit controls such as
     /// buttons and pickers) and writes a 2x PNG. A solid backdrop stands in for the desktop blur.
-    private static func snapshot<V: View>(_ view: V, dark: Bool, to url: URL,
-                                          measuredHeight: (() -> CGFloat)? = nil) {
-        let width = PopoverMetrics.width
-        let host = NSHostingView(rootView: view.frame(width: width).environment(\.colorScheme, dark ? .dark : .light))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 900),
+    /// The view is one column wide unless it has its own size (`ownSize`, a `PanelPreview`).
+    private static func snapshot<V: View>(_ view: V, dark: Bool, to url: URL, ownSize: Bool = false) {
+        let content = view.environment(\.colorScheme, dark ? .dark : .light)
+        let host = NSHostingView(rootView: ownSize ? AnyView(content) : AnyView(content.frame(width: PopoverMetrics.width)))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: PopoverMetrics.width, height: 900),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.backgroundColor = dark ? NSColor(srgbRed: 0.11, green: 0.11, blue: 0.13, alpha: 1)
                                       : NSColor(srgbRed: 0.93, green: 0.93, blue: 0.95, alpha: 1)
         window.contentView = host
-        host.frame = NSRect(x: 0, y: 0, width: width, height: 900)
-        // Let SwiftUI lay out and report preference-driven heights before sizing.
-        for _ in 0..<3 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-        let reported = measuredHeight?() ?? 0
-        let height = reported > 0 ? min(reported, PopoverMetrics.maxHeight) : host.fittingSize.height
-        window.setContentSize(NSSize(width: width, height: height))
-        host.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        host.frame = NSRect(x: 0, y: 0, width: PopoverMetrics.width, height: 900)
+        // Let SwiftUI lay out and settle before sizing: a panel reports its width, then its height.
+        for _ in 0..<4 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        let size = host.fittingSize
+        window.setContentSize(size)
+        host.frame = NSRect(origin: .zero, size: size)
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         let rect = host.bounds

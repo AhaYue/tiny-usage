@@ -4,6 +4,26 @@ To release: add a `## [x.y.z]` section at the top with a `### English` and a `##
 
 发布新版本时，在最上面加一节 `## [x.y.z]`，分别写 `### English` 和 `### 中文` 两个列表，再推送 `vx.y.z` 标签。这一节会成为 GitHub Release 说明，应用内更新窗口按用户语言显示对应列表。
 
+## [1.4.6-personal]
+
+### English
+
+- Cards are now widgets you arrange yourself: a medium card takes the whole row, a small one half. Several accounts of one service (two Codex logins, two Antigravity accounts) start small and side by side; a single account fills its row.
+- Right-click a card to change its size, move it earlier or later, or reset the layout, or drag it onto another card to take its place.
+- **Settings → Panel layout** chooses Auto, One column or Two columns. Two columns widen the panel 1.6 times, and the two cards of a row share the taller one's height; a narrow panel always shows full-width cards.
+- API keys have their own section under the accounts, and their cards fit half a row; a rejected key always gets the whole row.
+- The Gemini card has an **API settings** link, like the OpenAI card.
+- On a wide card, rows such as Command Code's remaining credits and valid-until date share one line.
+
+### 中文
+
+- 卡片改为可以自己排列的小组件：中组件占整行，小组件占半行。同一服务的多个账号（两个 Codex、两个 Antigravity）默认是小组件并排显示，单账号占整行。
+- 右键卡片可切换大小、往前或往后移、恢复默认排列，也可以把卡片拖到另一张上占它的位置。
+- **设置 → 面板布局** 可选自动、单列或双列。双列时面板加宽到 1.6 倍，同一行两张卡片取较高那张的高度；面板较窄时一律整行显示。
+- API 密钥单独放在账号下方的分区，卡片也能放进半行；密钥失效时固定占整行。
+- Gemini 卡片新增 **API 设置** 链接，与 OpenAI 卡片一致。
+- 宽卡片里，Command Code 的剩余积分、有效期等行合并为一行显示。
+
 ## [1.4.5-personal]
 
 ### English

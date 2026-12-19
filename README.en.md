@@ -62,6 +62,8 @@ Use your existing Claude Code and Codex logins. Antigravity turns on automatical
 - **Two Antigravity accounts** appear together. Refresh either one from the top right of its card.
 - **OpenAI API** shows supported models, balances and billing multipliers.
 - **Privacy**: Click the eye to hide account emails and the API address together.
+- **Widgets**: Several accounts of one service sit side by side, half a row each; a single account fills its row. Right-click a card to resize or move it, or drag it into place.
+- **Panel layout**: Choose Auto, one column or two columns in Settings. Two columns widen the panel.
 - **Service visibility**: Choose which services appear in the menu bar.
 - **Colors**: Choose default, subtle, or custom colors.
 - **Language**: Use English, Simplified Chinese, or your system language.

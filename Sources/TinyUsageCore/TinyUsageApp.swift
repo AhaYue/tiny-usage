@@ -549,7 +549,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let host = NSHostingView(rootView: PopoverView(
             store: store,
             onDismiss: { [weak self] in self?.hidePanel() },
-            onContentHeightChange: { [weak self] height in self?.resizePanel(height) },
+            onContentHeightChange: { [weak self] height in self?.resizePanel(height: height) },
+            onContentWidthChange: { [weak self] width in self?.resizePanel(width: width) },
             settings: settings()
         ))
         host.wantsLayer = true
@@ -566,11 +567,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return event
         }
     }
-    private func resizePanel(_ height: CGFloat) {
+    /// The height follows the face that's up, the width the panel's columns; each call changes one
+    /// and keeps the other.
+    private func resizePanel(width: CGFloat? = nil, height: CGFloat? = nil) {
         guard let panel else { return }
         let screen = statusItem?.button?.window?.screen ?? NSScreen.main
         let maximum = min(PopoverMetrics.maxHeight, (screen?.visibleFrame.height ?? 900) - 30)
-        panel.setContentSize(NSSize(width: PopoverMetrics.width, height: min(maximum, max(120, height))))
+        let current = panel.contentRect(forFrameRect: panel.frame).size
+        panel.setContentSize(NSSize(width: width ?? current.width,
+                                    height: height.map { min(maximum, max(120, $0)) } ?? current.height))
         positionPanel()
     }
     private func positionPanel() {

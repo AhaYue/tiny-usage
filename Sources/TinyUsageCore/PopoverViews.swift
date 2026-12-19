@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PopoverView: View {
     @ObservedObject var store: UsageStore
@@ -7,11 +8,21 @@ struct PopoverView: View {
     /// Reports the measured content height so AppKit can size the popover.
     /// Plain callback on purpose — see the note at the construction site.
     let onContentHeightChange: (CGFloat) -> Void
+    /// The panel's width: wider while the cards sit in two columns, one column's width for settings.
+    var onContentWidthChange: (CGFloat) -> Void = { _ in }
     /// Everything the settings side needs. Passed in rather than reached for: the view stays a
     /// view, and AppKit keeps owning the login item, the hook and the quit.
     let settings: PopoverSettings
     /// Version shown at the bottom-right corner of the main panel; injectable for previews.
     var appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+    /// Previews pin the widget sizes and order and the columns instead of reading the saved settings.
+    var arrangementOverride: PanelArrangement? = nil
+    var columnsOverride: PanelColumns? = nil
+    @AppStorage(PanelArrangement.defaultsKey) private var savedArrangement = PanelArrangement()
+    @AppStorage(PanelColumns.defaultsKey) private var columnsSetting = PanelColumns.auto.rawValue
+    /// The card being dragged, and the card it would land on: a drop moves it into that card's place.
+    @State private var dragging: String?
+    @State private var dropTarget: String?
     @AppStorage(AppLanguage.defaultsKey) private var language = AppLanguage.system
     @AppStorage(AccountEmailPrivacy.defaultsKey) private var hideAccountEmail = false
     @Environment(\.hideAccountEmailOverride) private var hideAccountEmailOverride
@@ -30,6 +41,8 @@ struct PopoverView: View {
     /// rest reads as "scroll for more" rather than as the end of the list.
     @State private var moreBelow = false
     @State private var localCaptureState: ClaudeLocalCaptureState = .disabled
+    /// The width the panel actually has, which decides the columns (see `PanelColumns.showsTwoColumns`).
+    @State private var containerWidth: CGFloat = 0
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -57,10 +70,25 @@ struct PopoverView: View {
             }
         }
         .id(language)
+        .measuringWidth { containerWidth = $0 }
         .containerShape(PopoverMetrics.panelShape)
         .onAppear { localCaptureState = settings.localCaptureState() }
         .onChange(of: store.isRefreshing) { _, _ in localCaptureState = settings.localCaptureState() }
         .onChange(of: language) { _, _ in settings.languageDidChange() }
+        .onChange(of: panelWidth) { _, width in onContentWidthChange(width) }
+        .onAppear { onContentWidthChange(panelWidth) }
+    }
+
+    private static let cardSpacing: CGFloat = 11
+
+    private var arrangement: PanelArrangement { arrangementOverride ?? savedArrangement }
+    private var columns: PanelColumns { columnsOverride ?? PanelColumns(rawValue: columnsSetting) ?? .auto }
+
+    private var anySmall: Bool { widgetSizes(cardItems).values.contains(.small) }
+
+    /// Two columns only for the cards: the settings keep the one-column width they're written for.
+    private var panelWidth: CGFloat {
+        !showingSettings && columns.wantsTwoColumns(anySmall: anySmall) ? PanelColumns.twoColumnWidth : PopoverMetrics.width
     }
 
     /// Straight swap, no animation: the settings are a place you go, not a trick the card does.
@@ -160,42 +188,26 @@ struct PopoverView: View {
     /// reading instead of the card vanishing.
     @ViewBuilder
     private func contentView(now: Date) -> some View {
-        // Shared with the menu-bar dots so a dot can never line up with the wrong card.
-        let visible = store.services
-            .filter { ($0.isAvailable || $0.isStale) && Self.supported($0) }
-        let setup = Self.needsSetup(store.services)
-        let currentCodex = store.currentCodexName
-        if !visible.isEmpty || !setup.isEmpty || store.gemini != nil || store.openAI != nil {
+        let items = cardItems
+        if !items.isEmpty {
             // Each provider is its own card — the card border carries the hierarchy, so there are
-            // no dividers or rails between them (design v2.9).
-            VStack(spacing: 11) {
-                ForEach(store.sortedForDisplay(visible + setup)) { service in
-                    let recovery = claudeHelp(for: service)
-                    if service.isAvailable || service.isStale {
-                        ServiceCard(service: service, now: now, recovery: recovery,
-                                    onAuthorize: recovery == nil ? resetHint(for: service) : nil,
-                                    onConfigureOpenCode: service.name == OpenCodeGoConfiguration.name ? settings.configureOpenCodeGo
-                                        : service.name == CommandCodeConfiguration.name ? settings.configureCommandCode : nil,
-                                    currentCodex: service.name == currentCodex,
-                                    agy: store.antigravityAccounts.first(where: { $0.matches(service) }).map { account in
-                                        AntigravityCardAction(current: account.email == store.currentAgyEmail,
-                                            refreshing: store.refreshingAgy.contains(account.id),
-                                            refresh: { store.refreshAccount(account) })
-                                    })
-                    } else {
-                        SetupCard(service: service, settings: settings, recovery: recovery,
-                                  refreshing: store.isRefreshing, currentCodex: service.name == currentCodex)
-                    }
-                }
-                if let status = store.openAI {
-                    OpenAIKeyCard(status: status, checking: store.openAITask != nil, now: now,
-                                  copyKey: settings.copyOpenAIKey, configure: settings.configureOpenAI)
-                }
-                if let gemini = store.gemini {
-                    GeminiKeyCard(status: gemini, balance: store.geminiBalance, checking: store.checkingGemini, now: now,
-                                  copyKey: settings.copyGeminiKey, configure: settings.configureGemini)
+            // no dividers or rails between them (design v2.9). The API keys are a different kind of
+            // card, so they keep their own section below, and cards move only within their section.
+            let ordered = PanelGrid.ordered(items.map(\.id), saved: arrangement.order)
+                .compactMap { id in items.first { $0.id == id } }
+            let accounts = ordered.filter { !$0.isAPI }, apis = ordered.filter(\.isAPI)
+            let picked = widgetSizes(items)
+            // A narrow panel is the classic one: every card the whole width, whatever its size.
+            let sizes = columns.showsTwoColumns(anySmall: picked.values.contains(.small), width: containerWidth)
+                ? picked : picked.mapValues { _ in .medium }
+            VStack(spacing: Self.cardSpacing) {
+                if !accounts.isEmpty { grid(accounts, sizes: sizes, now: now) }
+                if !apis.isEmpty {
+                    if !accounts.isEmpty { APISectionDivider() }
+                    grid(apis, sizes: sizes, now: now)
                 }
             }
+            .animation(.snappy(duration: 0.25), value: arrangement)
             .padding([.top, .horizontal], PopoverMetrics.cardInset)
             .padding(.bottom, 5)
         } else if store.isRefreshing {
@@ -205,6 +217,152 @@ struct PopoverView: View {
                 .frame(minHeight: PopoverMetrics.placeholderHeight)
         } else {
             emptyState
+        }
+    }
+
+    /// The cards in their default order, the same one the menu bar uses; API keys come last. The
+    /// user's arrangement goes on top of it (see `contentView`), so it only differs once they move a card.
+    private var cardItems: [PanelCard] {
+        let visible = store.services.filter { ($0.isAvailable || $0.isStale) && Self.supported($0) }
+        var items = store.sortedForDisplay(visible + Self.needsSetup(store.services)).map(PanelCard.service)
+        if store.openAI != nil { items.append(.openAI) }
+        if store.gemini != nil { items.append(.gemini) }
+        return items
+    }
+
+    /// Each card's size: the one picked from its context menu, else small when its provider shows
+    /// more than one card. A card waiting on the user (setup, recovery steps, a key to change) takes
+    /// the whole row whatever was picked: its instructions and buttons don't fit half a row.
+    private func widgetSizes(_ items: [PanelCard]) -> [String: WidgetSize] {
+        let resizable = items.filter { !needsWholeRow($0) }
+        var sizes = Dictionary(items.map { ($0.id, WidgetSize.medium) }, uniquingKeysWith: { first, _ in first })
+        for (item, size) in zip(resizable, PanelGrid.defaultSizes(families: resizable.map(\.family))) {
+            sizes[item.id] = arrangement.sizes[item.id] ?? size
+        }
+        return sizes
+    }
+
+    private func needsWholeRow(_ item: PanelCard) -> Bool {
+        let keyToChange: Set<APIKeyState?> = [.rejected, .unreadable]
+        switch item {
+        case let .service(service):
+            return !(service.isAvailable || service.isStale) || claudeHelp(for: service) != nil
+                || ServiceCard.needsConfiguration(service)
+        case .openAI: return keyToChange.contains(store.openAI?.state)
+        case .gemini: return keyToChange.contains(store.gemini?.state)
+        }
+    }
+
+    /// One section of the panel, as widgets.
+    private func grid(_ section: [PanelCard], sizes: [String: WidgetSize], now: Date) -> some View {
+        WidgetGridLayout(spacing: Self.cardSpacing) {
+            ForEach(section) { item in
+                let size = sizes[item.id] ?? .medium
+                tile(item, in: section, size: size, now: now)
+                    .widgetSize(size)
+            }
+        }
+    }
+
+    /// A card with what the grid adds to it: a context menu for its size and place, and dragging it
+    /// onto another card of its section to take that card's place.
+    private func tile(_ item: PanelCard, in section: [PanelCard], size: WidgetSize, now: Date) -> some View {
+        let targeted = dropTarget == item.id && dragging != item.id && section.contains { $0.id == dragging }
+        return card(item, now: now)
+            .overlay {
+                RoundedRectangle(cornerRadius: PopoverMetrics.cardCornerRadius, style: .continuous)
+                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                    .opacity(targeted ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .contextMenu { widgetMenu(item, in: section, size: size) }
+            .onDrag {
+                dragging = item.id
+                return NSItemProvider(object: item.id as NSString)
+            }
+            .onDrop(of: [.text], isTargeted: Binding(get: { dropTarget == item.id }, set: { over in
+                if over { dropTarget = item.id } else if dropTarget == item.id { dropTarget = nil }
+            })) { _ in
+                defer { dragging = nil; dropTarget = nil }
+                // Only a card from this section: anything else dragged in (text from another app) is ignored.
+                guard let dragging, dragging != item.id, section.contains(where: { $0.id == dragging }) else { return false }
+                reorder(section, moving: dragging, onto: item.id)
+                return true
+            }
+    }
+
+    @ViewBuilder
+    private func widgetMenu(_ item: PanelCard, in section: [PanelCard], size: WidgetSize) -> some View {
+        let index = section.firstIndex { $0.id == item.id } ?? 0
+        // Pinned to one column, a size would change nothing on screen, so it isn't offered.
+        if columns != .one {
+            Picker(L("Widget size"), selection: Binding(get: { size }, set: { savedArrangement.sizes[item.id] = $0 })) {
+                ForEach(WidgetSize.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Divider()
+        }
+        Button(L("Move Earlier")) { reorder(section, moving: item.id, onto: section[index - 1].id) }
+            .disabled(index == 0)
+        Button(L("Move Later")) { reorder(section, moving: item.id, onto: section[index + 1].id) }
+            .disabled(index >= section.count - 1)
+        if let configure = apiSettings(item) {
+            Divider()
+            Button(L("API settings"), action: configure)
+        }
+        Divider()
+        Button(L("Reset Layout")) { savedArrangement = PanelArrangement() }
+            .disabled(arrangement.isDefault)
+    }
+
+    /// Saves the new order of one section; the other section keeps its own.
+    private func reorder(_ section: [PanelCard], moving id: String, onto target: String) {
+        let moved = PanelGrid.moving(id, onto: target, in: section.map(\.id))
+        let members = Set(moved)
+        var next = moved.makeIterator()
+        savedArrangement.order = PanelGrid.ordered(cardItems.map(\.id), saved: arrangement.order)
+            .map { members.contains($0) ? next.next() ?? $0 : $0 }
+    }
+
+    private func apiSettings(_ item: PanelCard) -> (() -> Void)? {
+        switch item {
+        case .openAI: settings.configureOpenAI
+        case .gemini: settings.configureGemini
+        case .service: nil
+        }
+    }
+
+    @ViewBuilder
+    private func card(_ item: PanelCard, now: Date) -> some View {
+        switch item {
+        case let .service(service):
+            let recovery = claudeHelp(for: service)
+            let currentCodex = service.name == store.currentCodexName
+            if service.isAvailable || service.isStale {
+                ServiceCard(service: service, now: now, recovery: recovery,
+                            onAuthorize: recovery == nil ? resetHint(for: service) : nil,
+                            onConfigureOpenCode: service.name == OpenCodeGoConfiguration.name ? settings.configureOpenCodeGo
+                                : service.name == CommandCodeConfiguration.name ? settings.configureCommandCode : nil,
+                            currentCodex: currentCodex,
+                            agy: store.antigravityAccounts.first(where: { $0.matches(service) }).map { account in
+                                AntigravityCardAction(current: account.email == store.currentAgyEmail,
+                                    refreshing: store.refreshingAgy.contains(account.id),
+                                    refresh: { store.refreshAccount(account) })
+                            })
+            } else {
+                SetupCard(service: service, settings: settings, recovery: recovery,
+                          refreshing: store.isRefreshing, currentCodex: currentCodex)
+            }
+        case .openAI:
+            if let status = store.openAI {
+                OpenAIKeyCard(status: status, checking: store.openAITask != nil, now: now,
+                              copyKey: settings.copyOpenAIKey, configure: settings.configureOpenAI)
+            }
+        case .gemini:
+            if let gemini = store.gemini {
+                GeminiKeyCard(status: gemini, balance: store.geminiBalance, checking: store.checkingGemini, now: now,
+                              copyKey: settings.copyGeminiKey, configure: settings.configureGemini)
+            }
         }
     }
 
@@ -326,6 +484,8 @@ struct SettingsFace: View {
     @State private var flags = Flags()
     @State private var hovered: String?
     @State private var editingColor: QuotaLevel?
+    @AppStorage(PanelColumns.defaultsKey) private var columnsSetting = PanelColumns.auto.rawValue
+    private var columns: PanelColumns { PanelColumns(rawValue: columnsSetting) ?? .auto }
 
     init(settings: PopoverSettings, language: Binding<AppLanguage>, editingColor: QuotaLevel? = nil,
          accounts: [AntigravityAccount] = [], connecting: Bool = false,
@@ -372,6 +532,10 @@ struct SettingsFace: View {
                                              set: { settings.setShowRemaining($0 == 0); reload() }),
                           options: [(0, L("Remaining")), (1, L("Used"))])
                 menuBarColorsRow
+                // The sizes and order themselves are set from each card's context menu.
+                pickerRow("square.grid.2x2", L("Panel layout"), columns.detail,
+                          selection: Binding(get: { columns }, set: { columnsSetting = $0.rawValue }),
+                          options: PanelColumns.allCases.map { ($0, $0.label) })
 
                 pickerRow("timer", L("Refresh rate"), RefreshMode(rawValue: flags.refreshMode)?.detail,
                           selection: Binding(get: { flags.refreshMode }, set: { settings.setRefreshMode($0); reload() }),
@@ -734,6 +898,16 @@ extension View {
         }
     }
 
+    func measuringWidth(_ onChange: @escaping (CGFloat) -> Void) -> some View {
+        background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { onChange(proxy.size.width) }
+                    .onChange(of: proxy.size.width) { _, width in onChange(width) }
+            }
+        }
+    }
+
     /// Set, not pushed: the panel never becomes key, so AppKit keeps resetting the cursor to the
     /// arrow and a one-off push on entry was lost straight away. Setting it on every move holds.
     func pointingHandCursor() -> some View {
@@ -873,8 +1047,131 @@ struct ServiceCard: View {
     /// Opens the renewal-pass list. The chip already carries the count and the nearest expiry, so
     /// the list is for the dates behind them; collapsed is the resting state.
     @State private var expandedGrantScopes: Set<String> = []
+    @Environment(\.widgetSize) private var widgetSize
 
     var body: some View {
+        if widgetSize == .small { smallBody } else { mediumBody }
+    }
+
+    /// A rejected OpenCode Go or Command Code key: the card says so and offers the button to change it.
+    static func needsConfiguration(_ service: ServiceStatus) -> Bool {
+        guard service.name == OpenCodeGoConfiguration.name || service.name == CommandCodeConfiguration.name,
+              service.isStale || service.dataUnavailable || service.statusNote == "snapshot",
+              let note = service.statusNote else { return false }
+        return note == OpenCodeGoUsage.rejectedKeyNote || note == OpenCodeGoUsage.permissionNote
+            || note == CommandCodeUsage.rejectedKeyNote
+    }
+
+    /// The small widget: the same windows in half a row. Each window is its name and what's left over
+    /// its bar and countdown, and the renewal passes fold into one pill with the count and the soonest
+    /// expiry. A card that needs the user's steps never comes here: those always take the whole row.
+    private var smallBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !panels.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(panels.enumerated()), id: \.offset) { index, panel in
+                        ProviderPanel(panel: panel.promotingLoneWindow(), now: now,
+                                      currentCodex: index == 0 && currentCodex, agy: index == 0 ? agy : nil,
+                                      subordinate: index > 0)
+                            .padding(.top, index > 0 ? 4 : 0)
+                    }
+                    ForEach(Array(modelLimitRows.enumerated()), id: \.offset) { _, row in
+                        modelLimitPill(row)
+                    }
+                }
+            }
+            if let soonest = passes.first {
+                ViewThatFits(in: .horizontal) {
+                    smallRenewalPill(count: passes.count, expiry: soonest.resetAt, fallback: soonest.valueText, named: true)
+                    smallRenewalPill(count: passes.count, expiry: soonest.resetAt, fallback: soonest.valueText, named: false)
+                }
+            }
+            if !alwaysRows.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(alwaysRows) { row in
+                        ViewThatFits(in: .horizontal) {
+                            valueRow(row)
+                            valueRow(row, named: false)
+                        }
+                    }
+                }
+            }
+            smallFooter
+        }
+        .modifier(WidgetTileFrame())
+        .padding(.horizontal, 10).padding(.vertical, 10)
+        .modifier(PopoverCardSurface())
+    }
+
+    /// Every renewal pass in one pill: how many, and when the first one lapses.
+    private func smallRenewalPill(count: Int, expiry: Date?, fallback: String?, named: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "arrow.counterclockwise")
+                .accessibilityHidden(true)
+            Text("\(count)")
+                .monospacedDigit()
+            if named { Text(L("Renewal credit")) }
+            Rectangle()
+                .fill(Color.primary.opacity(0.18))
+                .frame(width: 1, height: 9)
+                .accessibilityHidden(true)
+            Text(relDuration(expiry, now) ?? fallback ?? "—")
+                .monospacedDigit()
+                .foregroundStyle(expiryColor(expiry))
+        }
+        .font(.system(size: 10, weight: .medium))
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 6).padding(.vertical, 3)
+        .background(Capsule().fill(Color.primary.opacity(0.06)))
+        .help(L("Renewal credit"))
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var smallFooter: some View {
+        if let recovery {
+            recovery
+        } else if let agy {
+            if service.isStale, !agy.refreshing, let note = service.statusNote,
+               note != "snapshot" && note != "out of date" {
+                Label(AppLanguage.current.text(forKey: note), systemImage: "exclamationmark.circle")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let at = service.observedAt {
+                HStack(spacing: 4) {
+                    if service.isStale { Image(systemName: "clock").help(L("Cached usage")) }
+                    Text(Calendar.current.isDate(at, inSameDayAs: now) ? BrandingHeader.updatedText(at, now: now)
+                         : L("Updated \(at.formatted(date: .abbreviated, time: .shortened))"))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+            }
+        } else if service.isStale || service.dataUnavailable || service.statusNote == "snapshot" {
+            Label(L("Cached usage"), systemImage: "clock")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        } else if let onAuthorize {
+            Button(action: onAuthorize) {
+                Label(L("Authorize reset credits"), systemImage: "key")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .buttonStyle(.plain)
+            .pointingHandCursor()
+            .help(L("Reads the Claude login credential from the keychain; macOS asks only after you confirm"))
+        }
+    }
+
+    @ViewBuilder
+    private var mediumBody: some View {
         let providerPanels = panels
         let grantGroups = renewalGroups
 
@@ -919,9 +1216,19 @@ struct ServiceCard: View {
             }
 
             if !alwaysRows.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(alwaysRows) { row in
-                        valueRow(row)
+                // A wide card puts them on one line, each value after its name; stretched across
+                // the card one per line, they left the middle empty. A narrow card lists them.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 24) {
+                        ForEach(alwaysRows) { row in
+                            valueRow(row, inline: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(alwaysRows) { row in
+                            valueRow(row)
+                        }
                     }
                 }
                 .padding(.leading, Self.chipInset)
@@ -948,9 +1255,7 @@ struct ServiceCard: View {
                 Label(L("Cached usage"), systemImage: "clock")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
-                if let onConfigureOpenCode, let note = service.statusNote,
-                   note == OpenCodeGoUsage.rejectedKeyNote || note == OpenCodeGoUsage.permissionNote
-                    || note == CommandCodeUsage.rejectedKeyNote {
+                if let onConfigureOpenCode, Self.needsConfiguration(service), let note = service.statusNote {
                     Text(AppLanguage.current.text(forKey: note))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
@@ -1043,12 +1348,15 @@ struct ServiceCard: View {
     /// weight, same tone on both sides — because the two sit in one list under the chip and any
     /// difference reads as a distinction that isn't there. A spent balance is the one exception:
     /// it takes the red an empty quota would.
-    private func valueRow(_ row: ModelStatus) -> some View {
+    /// `named: false` drops the label for half a row's width: the icon still says what it is, and
+    /// hovering says it in words. `inline: true` puts the value right after the name, for rows
+    /// that share a line.
+    private func valueRow(_ row: ModelStatus, named: Bool = true, inline: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: row.symbol ?? "dollarsign.circle").font(.system(size: 11, weight: .regular))
                 .frame(width: Self.iconColumn)
-            Text(row.displayValueRowName)
-            Spacer(minLength: 6)
+            if named { Text(row.displayValueRowName) }
+            if !inline { Spacer(minLength: 6) }
             Text(row.displayValueRowText ?? "")
                 .monospacedDigit()
                 .fixedSize()
@@ -1056,6 +1364,7 @@ struct ServiceCard: View {
         .font(.system(size: 10.5, weight: .medium))
         .foregroundStyle(row.isLow ? quotaStatusColor(0) : Color.primary.opacity(0.42))
         .lineLimit(1)
+        .help(named ? "" : row.displayValueRowName)
     }
 
     // MARK: Data shaping
@@ -1211,6 +1520,10 @@ struct ProviderPanel: View {
     let now: Date
     var currentCodex = false
     var agy: AntigravityCardAction? = nil
+    /// A quota beside the card's own (Antigravity's Claude + GPT). In a small widget its name reads
+    /// as a subheading, so the tile still reads as one account.
+    var subordinate = false
+    @Environment(\.widgetSize) private var widgetSize
 
     private static let clockFormatter: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "HH:mm"; return f
@@ -1222,9 +1535,10 @@ struct ProviderPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: trimmedEmail == nil ? 15 : 11) {
-            header
-            VStack(alignment: .leading, spacing: 7) {
+        let small = widgetSize == .small
+        VStack(alignment: .leading, spacing: small ? 11 : trimmedEmail == nil ? 15 : 11) {
+            if small { smallHeader } else { header }
+            VStack(alignment: .leading, spacing: small ? 10 : 7) {
                 if panel.session != nil || panel.showsAllWindows {
                     quotaRow(label: sessionLabel, reading: panel.session, locked: panel.gated)
                 }
@@ -1294,25 +1608,65 @@ struct ProviderPanel: View {
                 }
                 .layoutPriority(1)
                 Spacer(minLength: 0)
-                if let agy {
-                    Button(action: agy.refresh) {
-                        Image(systemName: agy.refreshing ? "hourglass" : "arrow.clockwise")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 22, height: 16)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .pointingHandCursor()
-                    .disabled(agy.refreshing)
-                    .help(agy.refreshing ? L("Refreshing") : L("Refresh account"))
-                    .accessibilityLabel(L("Refresh account"))
-                }
+                if let agy { refreshButton(agy) }
             }
             if let email = trimmedEmail {
                 PrivateAccountText(value: email, isAddress: false).padding(.leading, 19)
             }
         }
+    }
+
+    /// The full card's two lines in half a row: the name with its plan and badge, then the e-mail.
+    /// The badge says just "Current" (hovering says whose), and the plan gives way first.
+    private var smallHeader: some View {
+        let current = agy?.current == true || currentCodex
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                BrandIconView(iconName: panel.iconName, size: subordinate ? 12 : 13)
+                    .foregroundStyle(Color.primary.opacity(0.9))
+                    .padding(.trailing, 2)
+                Text(panel.title)
+                    .font(.system(size: subordinate ? 12 : 13, weight: .semibold))
+                    .foregroundStyle(Color.primary.opacity(subordinate ? 0.75 : 0.9))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .layoutPriority(2)
+                    .help(sourceHelp)
+                if let plan = panel.plan {
+                    Text(plan)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.primary.opacity(0.42))
+                        .lineLimit(1)
+                }
+                if current {
+                    CurrentAccountBadge(title: L("Current"))
+                        .help(agy != nil ? L("Current in agy") : L("Current account"))
+                        .layoutPriority(2)
+                }
+                Spacer(minLength: 0)
+                if let agy { refreshButton(agy) }
+            }
+            // The badge's height whether or not there is one, so two tiles side by side line up.
+            .frame(minHeight: 17)
+            if let email = trimmedEmail {
+                PrivateAccountText(value: email, isAddress: false).padding(.leading, 19)
+            }
+        }
+    }
+
+    private func refreshButton(_ agy: AntigravityCardAction) -> some View {
+        Button(action: agy.refresh) {
+            Image(systemName: agy.refreshing ? "hourglass" : "arrow.clockwise")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: widgetSize == .small ? 16 : 22, height: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointingHandCursor()
+        .disabled(agy.refreshing)
+        .help(agy.refreshing ? L("Refreshing") : L("Refresh account"))
+        .accessibilityLabel(L("Refresh account"))
     }
 }
 
@@ -1420,9 +1774,18 @@ struct QuotaLine: View {
     let isStale: Bool
     /// The "显示数值" setting, shared with the menu bar; observed so a change applies at once.
     @AppStorage("tinyusage.showRemaining") private var showRemaining = true
+    @Environment(\.widgetSize) private var widgetSize
 
     var body: some View {
         let value = MenuBarRenderer.displayedPercent(remaining: percent, showRemaining: showRemaining)
+        Group {
+            if widgetSize == .small { smallLine(value) } else { line(value) }
+        }
+        .help(resetHelp)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func line(_ value: Int?) -> some View {
         HStack(spacing: 8) {
             Text(label)
                 .font(.system(size: 11.5, weight: .medium))
@@ -1430,16 +1793,7 @@ struct QuotaLine: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .frame(width: 46, alignment: .leading)
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.1))
-                    if let value, value > 0 {
-                        Capsule().fill(color)
-                            .frame(width: max(4, geo.size.width * CGFloat(value) / 100))
-                    }
-                }
-            }
-            .frame(height: 6)
+            bar(value).frame(height: 6)
             Text(value.map { "\($0)%" } ?? "—")
                 .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
                 .foregroundStyle(isStale ? .secondary : color)
@@ -1451,8 +1805,45 @@ struct QuotaLine: View {
                 .frame(width: 52, alignment: .trailing)
         }
         .frame(height: 18)
-        .help(resetHelp)
-        .accessibilityElement(children: .combine)
+    }
+
+    /// Half a row can't hold the four columns, so the line folds in two: the name and what's left
+    /// on top, the bar and the countdown under them. The numbers still line up down the right edge.
+    private func smallLine(_ value: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(label)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color.primary.opacity(0.65))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 2)
+                Text(value.map { "\($0)%" } ?? "—")
+                    .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(isStale ? .secondary : color)
+                    .fixedSize()
+            }
+            HStack(spacing: 8) {
+                bar(value).frame(height: 6)
+                Text(relDuration(resetAt, now) ?? "—")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+    }
+
+    private func bar(_ value: Int?) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.1))
+                if let value, value > 0 {
+                    Capsule().fill(color)
+                        .frame(width: max(4, geo.size.width * CGFloat(value) / 100))
+                }
+            }
+        }
     }
 
     private var resetHelp: String {
@@ -1595,5 +1986,52 @@ struct BrandIconView: View {
                 .foregroundStyle(.primary.opacity(0.5))
                 .accessibilityHidden(true)
         }
+    }
+}
+
+private enum PanelCard: Identifiable {
+    case service(ServiceStatus), openAI, gemini
+
+    var isAPI: Bool {
+        if case .service = self { return false }
+        return true
+    }
+
+    var id: String {
+        switch self {
+        case let .service(service): PanelCardID.service(service.name)
+        case .openAI: PanelCardID.openAI
+        case .gemini: PanelCardID.gemini
+        }
+    }
+
+    /// Cards of one family sit side by side by default: two Codex logins, two Antigravity accounts.
+    var family: String {
+        switch self {
+        case let .service(service): service.providerTitle
+        case .openAI, .gemini: id
+        }
+    }
+}
+
+/// Between the quota accounts and the API keys: a hairline across the panel with "API" in it.
+private struct APISectionDivider: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            line
+            Text(verbatim: "API")
+                .font(.system(size: 10.5, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(Color.primary.opacity(0.42))
+                .fixedSize()
+            line
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var line: some View {
+        Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1)
     }
 }

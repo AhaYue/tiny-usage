@@ -34,7 +34,7 @@ struct GeminiKeyCard: View {
                 .padding(.leading, 2)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(WidgetTileFrame())
         .padding(.horizontal, 12).padding(.vertical, 11)
         .modifier(PopoverCardSurface())
     }
@@ -78,30 +78,53 @@ struct GeminiKeyCard: View {
                     .controlSize(.small)
             }
         case .checking:
-            EmptyView()
+            HStack {
+                Spacer(minLength: 4)
+                settingsButton
+            }
+            .font(.system(size: 10.5))
         case .working, .unreachable:
-            HStack(spacing: 5) {
-                if !status.models.isEmpty {
-                    Button { showingModels.toggle() } label: {
-                        HStack(spacing: 3) {
-                            Text(L("\(status.models.count) models"))
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 8, weight: .semibold))
-                                .rotationEffect(.degrees(showingModels ? 90 : 0))
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .pointingHandCursor()
-                    Text("·")
-                }
-                if let at = status.checkedAt {
-                    Text(Calendar.current.isDate(at, inSameDayAs: now) ? BrandingHeader.updatedText(at, now: now)
-                         : L("Updated \(at.formatted(date: .abbreviated, time: .shortened))"))
-                }
+            // Half a row has no room for the time beside the models and the settings link.
+            ViewThatFits(in: .horizontal) {
+                footerLine(updated: true)
+                footerLine(updated: false)
             }
             .font(.system(size: 10.5))
             .foregroundStyle(.secondary)
         }
+    }
+
+    private func footerLine(updated: Bool) -> some View {
+        HStack(spacing: 5) {
+            if !status.models.isEmpty {
+                Button { showingModels.toggle() } label: {
+                    HStack(spacing: 3) {
+                        Text(L("\(status.models.count) models"))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8, weight: .semibold))
+                            .rotationEffect(.degrees(showingModels ? 90 : 0))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pointingHandCursor()
+                if updated { Text("·") }
+            }
+            if updated, let at = status.checkedAt {
+                Text(Calendar.current.isDate(at, inSameDayAs: now) ? BrandingHeader.updatedText(at, now: now)
+                     : L("Updated \(at.formatted(date: .abbreviated, time: .shortened))"))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            settingsButton
+        }
+    }
+
+    /// Same blue link as the OpenAI card: the key and the noted balance without a trip to Settings.
+    private var settingsButton: some View {
+        Button(L("API settings"), action: configure)
+            .buttonStyle(.link)
+            .foregroundStyle(Color.accentColor)
+            .fixedSize()
     }
 }

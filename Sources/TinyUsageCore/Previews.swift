@@ -4,6 +4,15 @@ import SwiftUI
 // Xcode: open the tiny-usage workspace, pick the TinyUsageCore scheme, open this file,
 // and the canvas (⌥⌘↩) shows these. Same fixtures as `scripts/preview.sh`.
 #Preview("面板 · 演示数据") { PreviewFixtures.panel(PreviewFixtures.store(), hideEmail: false) }
+#Preview("面板 · 小组件") {
+    PanelPreview(store: PreviewFixtures.allCards(), arrangement: PanelArrangement(), height: nil)
+}
+#Preview("面板 · 全部小组件") {
+    PanelPreview(store: PreviewFixtures.allCards(), arrangement: PreviewFixtures.allSmall, height: nil)
+}
+#Preview("面板 · 单列") {
+    PanelPreview(store: PreviewFixtures.allCards(), arrangement: PanelArrangement(), columns: .one, height: nil)
+}
 #Preview("面板 · 隐藏邮箱") { PreviewFixtures.panel(PreviewFixtures.store(), hideEmail: true) }
 #Preview("面板 · 浅色") { PreviewFixtures.panel(PreviewFixtures.store(), hideEmail: false).preferredColorScheme(.light) }
 #Preview("面板 · 首次使用") {

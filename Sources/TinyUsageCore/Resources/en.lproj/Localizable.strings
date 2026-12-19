@@ -274,3 +274,16 @@
 "Show emails and API address" = "Show emails and API address";
 "Hide emails and API address" = "Hide emails and API address";
 "Leave empty to keep the hidden address" = "Leave empty to keep the hidden address";
+"Widget size" = "Widget Size";
+"Small" = "Small";
+"Medium" = "Medium";
+"Move Earlier" = "Move Earlier";
+"Move Later" = "Move Later";
+"Reset Layout" = "Reset Layout";
+"Panel layout" = "Panel layout";
+"One column" = "One column";
+"Two columns" = "Two columns";
+"Two columns with small cards." = "Two columns with small cards.";
+"Every card full width." = "Every card full width.";
+"Always the wide panel." = "Always the wide panel.";
+"Current" = "Current";

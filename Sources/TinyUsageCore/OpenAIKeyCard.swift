@@ -39,37 +39,22 @@ struct OpenAIKeyCard: View {
             if status.state == .working {
                 if !status.balances.isEmpty {
                     ForEach(status.balances.indices, id: \.self) { index in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if index == 0 {
+                            withMultiplier(balanceRow(status.balances[index]))
+                        } else {
                             balanceRow(status.balances[index])
-                            if index == 0 { multiplierLabel }
                         }
                     }
                 } else if status.official {
                     Link(L("View balance on OpenAI"), destination: URL(string: "https://platform.openai.com/settings/organization/billing/overview")!)
                         .foregroundStyle(Color.accentColor)
                 } else {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(L("Balance unavailable"))
-                        multiplierLabel
-                    }
+                    withMultiplier(Text(L("Balance unavailable")))
                 }
-                HStack(spacing: 5) {
-                    if !status.models.isEmpty {
-                        Button { expanded.toggle() } label: {
-                            HStack(spacing: 3) {
-                                Text(L("\(status.models.count) models"))
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 8, weight: .semibold))
-                                    .rotationEffect(.degrees(expanded ? 90 : 0))
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).pointingHandCursor()
-                    } else {
-                        Text(L("Models unavailable"))
-                    }
-                    Spacer(minLength: 3)
-                    if let at = status.checkedAt { Text(BrandingHeader.updatedText(at, now: now)) }
+                // Half a row has no room for the time beside the models.
+                ViewThatFits(in: .horizontal) {
+                    modelsLine(updated: true)
+                    modelsLine(updated: false)
                 }
                 if expanded && !status.models.isEmpty { modelList }
             } else if status.state == .rejected {
@@ -85,9 +70,30 @@ struct OpenAIKeyCard: View {
         }
         .font(.system(size: 11))
         .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(WidgetTileFrame())
         .padding(.horizontal, 12).padding(.vertical, 11)
         .modifier(PopoverCardSurface())
+    }
+
+    private func modelsLine(updated: Bool) -> some View {
+        HStack(spacing: 5) {
+            if !status.models.isEmpty {
+                Button { expanded.toggle() } label: {
+                    HStack(spacing: 3) {
+                        Text(L("\(status.models.count) models"))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 8, weight: .semibold))
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).pointingHandCursor()
+            } else {
+                Text(L("Models unavailable"))
+            }
+            Spacer(minLength: 3)
+            if updated, let at = status.checkedAt { Text(BrandingHeader.updatedText(at, now: now)) }
+        }
     }
 
     private func balanceRow(_ balance: OpenAIStatus.Balance) -> some View {
@@ -116,8 +122,29 @@ struct OpenAIKeyCard: View {
         }
     }
 
+    /// The multiplier at the end of the first balance's line, or under it when the two don't fit
+    /// one line, as on half a row.
     @ViewBuilder
-    private var multiplierLabel: some View {
+    private func withMultiplier(_ balance: some View) -> some View {
+        if status.multiplier != nil {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    balance
+                    Spacer(minLength: 4)
+                    multiplierText.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    balance
+                    multiplierText
+                }
+            }
+        } else {
+            balance
+        }
+    }
+
+    @ViewBuilder
+    private var multiplierText: some View {
         if let multiplier = status.multiplier {
             let help = switch multiplier.source {
             case .reported: L("Billing multiplier reported by the API.")
@@ -125,14 +152,13 @@ struct OpenAIKeyCard: View {
             case .latestDay: L("Estimated from the most recent day with usage.")
             }
             let prefix = multiplier.source == .reported ? "" : "≈"
-            Spacer(minLength: 4)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(L("Multiplier"))
                 Text(verbatim: prefix + OpenAIAmountFormat.multiplier(multiplier.value))
                     .font(.system(size: 13, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Color.primary.opacity(0.9))
             }
-            .fixedSize().help(help)
+            .help(help)
         }
     }
 
