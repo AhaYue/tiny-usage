@@ -132,6 +132,52 @@ enum PreviewFixtures {
         return cached ? status.markedStale("snapshot") : status
     }
 
+    static func codexAccounts(now: Date = Date()) -> UsageStore {
+        let main = DemoData.services(now: now)[1].replacingAccount(
+            AccountInfo(plan: "Plus", email: "alex.dev@example.com", id: "personal"))
+        let work = ServiceStatus(name: "Codex Work", iconName: "codex",
+                                 sessionResetAt: now.addingTimeInterval(3600), weeklyResetAt: now.addingTimeInterval(86400),
+                                 sessionRemainingPercent: 65, weeklyRemainingPercent: 80, models: [],
+                                 isAvailable: true, statusNote: "Demo data",
+                                 account: AccountInfo(plan: "Team", email: "alex.work@example.org", id: "work"), observedAt: now)
+        let store = UsageStore(services: [main, work], currentCodexID: "work")
+        store.openAI = OpenAIStatus(state: .working, host: "relay.example.com", keyHint: "sk-p••••a2b3",
+                                    checkedAt: now, balances: [.amount(12.45, currency: "USD")],
+                                    models: [.init(id: "gpt-4.1-mini"), .init(id: "gpt-5.4")],
+                                    multiplier: .init(value: 0.08, source: .today))
+        return store
+    }
+
+    static func openAICard(_ example: String, now: Date = Date()) -> some View {
+        let official = example == "openai-official"
+        let models: [OpenAIStatus.Model] = [
+            .init(id: "gpt-4.1-mini"),
+            .init(id: "gpt-5.4"),
+            .init(id: "a-very-long-model-name-image-preview")
+        ]
+        var status = OpenAIStatus(state: .working, host: official ? "api.openai.com" : "relay.example.com",
+                                  keyHint: "sk-p••••a2b3", checkedAt: now.addingTimeInterval(-180),
+                                  balances: [.amount(12.45, currency: "USD")], models: models,
+                                  official: official)
+        switch example {
+        case "openai-multiplier": status.multiplier = .init(value: 0.08, source: .today)
+        case "openai-quota":
+            status.balances = [.accountQuota(500000), .unlimitedKey]
+            status.multiplier = .init(value: 0.08, source: .reported)
+        case "openai-rejected": status.state = .rejected
+        case "openai-official":
+            status.balances = []
+            status.models += (1...9).map { OpenAIStatus.Model(id: "example-model-\($0)") }
+        case "openai-unavailable":
+            status.balances = []
+            status.models = [.init(id: "gpt-4.1-mini")]
+        default: break
+        }
+        return OpenAIKeyCard(status: status, checking: false, now: now, copyKey: { true }, configure: {},
+                             expanded: example != "openai-quota")
+            .padding(11).frame(width: PopoverMetrics.width).background(PopoverBackdrop())
+    }
+
     static func gemini(_ state: GeminiKeyStatus.State = .working, now: Date = Date()) -> GeminiKeyStatus {
         let models = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview",
                       "gemini-4-neon", "gemini-flash-latest", "gemini-pro-latest", "gemma-4-31b-it"]
@@ -250,6 +296,12 @@ enum PreviewRenderer {
                 try? png.write(to: directory.appendingPathComponent("menu-bar.png"))
             }
         }
+        for name in ["codex-accounts", "codex-accounts-hidden"] where wanted(name) {
+            for dark in [true, false] {
+                let view = PreviewFixtures.panel(PreviewFixtures.codexAccounts(now: now), hideEmail: name.hasSuffix("-hidden"))
+                snapshot(view, dark: dark, to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
         for name in ["agy-accounts", "agy-unverified", "agy-settings", "agy-settings-add"] where wanted(name) {
             let store = PreviewFixtures.agyAccounts(now: now, unverified: name == "agy-unverified")
             for dark in [true, false] {
@@ -279,6 +331,12 @@ enum PreviewRenderer {
             let store = PreviewFixtures.store([PreviewFixtures.commandCode(now: now, cached: cached)])
             for dark in [true, false] {
                 snapshot(PreviewFixtures.panel(store), dark: dark,
+                         to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
+        for name in ["openai-multiplier", "openai-official", "openai-quota", "openai-rejected", "openai-unavailable"] where wanted(name) {
+            for dark in [true, false] {
+                snapshot(PreviewFixtures.openAICard(name, now: now), dark: dark,
                          to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
             }
         }

@@ -11,39 +11,13 @@ struct GeminiKeyCard: View {
     let copyKey: () -> Bool
     let configure: () -> Void
 
-    @State private var copied: Bool?
     @State private var showingModels = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button(action: copy) {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 6) {
-                        BrandIconView(iconName: GeminiKeyConfiguration.iconName, size: 13)
-                            .foregroundStyle(Color.primary.opacity(0.9))
-                        Text(GeminiKeyConfiguration.name)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color.primary.opacity(0.9))
-                        Spacer(minLength: 4)
-                        badge
-                    }
-                    HStack(spacing: 6) {
-                        Text(status.keyHint)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        copyLabel
-                            .font(.system(size: 10.5, weight: .medium))
-                    }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .pointingHandCursor()
-            .help(L("Click to copy the key"))
-            .accessibilityLabel(L("Copy the Gemini API key"))
-
+            APIKeyHeader(name: GeminiKeyConfiguration.name, iconName: GeminiKeyConfiguration.iconName,
+                         keyHint: status.keyHint, state: status.state, checking: checking,
+                         copyLabelText: L("Copy the Gemini API key"), copyKey: copyKey)
             if let balance { balanceRow(balance) }
             footer
             if showingModels {
@@ -88,63 +62,6 @@ struct GeminiKeyCard: View {
         .buttonStyle(.plain)
         .pointingHandCursor()
         .help(L("Entered by you. Click to change."))
-    }
-
-    private func copy() {
-        let done = copyKey()
-        copied = done
-        Task {
-            try? await Task.sleep(for: .seconds(1.6))
-            if copied == done { copied = nil }
-        }
-    }
-
-    @ViewBuilder
-    private var copyLabel: some View {
-        switch copied {
-        case true?:
-            Label(L("Copied"), systemImage: "checkmark")
-                .foregroundStyle(Color.green)
-        case false?:
-            Label(L("Couldn't copy"), systemImage: "exclamationmark.circle")
-                .foregroundStyle(Color.orange)
-        case nil:
-            Label(L("Copy"), systemImage: "doc.on.doc")
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var badge: some View {
-        HStack(spacing: 5) {
-            if checking || status.state == .checking {
-                ProgressView().controlSize(.mini)
-            } else {
-                Circle().fill(stateColor).frame(width: 7, height: 7)
-            }
-            Text(stateText)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(status.state == .working ? Color.primary.opacity(0.75) : stateColor)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var stateText: String {
-        switch status.state {
-        case .checking: L("Checking")
-        case .working: L("Working")
-        case .rejected: L("Key rejected")
-        case .unreachable: L("Can't connect")
-        case .unreadable: L("Key unreadable")
-        }
-    }
-
-    private var stateColor: Color {
-        switch status.state {
-        case .checking: .secondary
-        case .working: .green
-        case .rejected: .red
-        case .unreachable, .unreadable: .orange
-        }
     }
 
     @ViewBuilder

@@ -35,8 +35,6 @@
 "No Claude or Codex usage data yet" = "No Claude or Codex usage data yet";
 "%@: couldn't get the latest data" = "%@: couldn't get the latest data";
 "popover.unavailable.dismiss" = "Dismiss";
-"Show account email" = "Show account email";
-"Hide account email" = "Hide account email";
 "Waiting for Codex local usage to update." = "Waiting for Codex local usage to update.";
 
 /* Claude guidance and authorization */
@@ -251,3 +249,28 @@
 "Valid until" = "Valid until";
 "Credits %@ left" = "Credits %@ left";
 "Credits %@ used" = "Credits %@ used";
+
+/* OpenAI-compatible API */
+"Models and balance for OpenAI or a relay." = "Models and balance for OpenAI or a relay.";
+"Use a trusted OpenAI or compatible API. The key is saved locally and sent only to this site. Enter a new key if you change the address." = "Use a trusted OpenAI or compatible API. The key is saved locally and sent only to this site. Enter a new key if you change the address.";
+"API base URL" = "API base URL";
+"Enter an HTTPS base URL without credentials, a query or a fragment." = "Enter an HTTPS base URL without credentials, a query or a fragment.";
+"Enter an API key for this address." = "Enter an API key for this address.";
+"Couldn't save the API settings." = "Couldn't save the API settings.";
+"Couldn't remove the API settings." = "Couldn't remove the API settings.";
+"Copy the API key" = "Copy the API key";
+"API settings" = "API settings";
+"View balance on OpenAI" = "View balance on OpenAI";
+"Balance unavailable" = "Balance unavailable";
+"Models unavailable" = "Models unavailable";
+"Account quota" = "Account quota";
+"Key quota" = "Key quota";
+"Multiplier" = "Multiplier";
+"The API rejected this key." = "The API rejected this key.";
+"Billing multiplier reported by the API." = "Billing multiplier reported by the API.";
+"Estimated from today’s charges." = "Estimated from today’s charges.";
+"Estimated from the most recent day with usage." = "Estimated from the most recent day with usage.";
+"Current account" = "Current account";
+"Show emails and API address" = "Show emails and API address";
+"Hide emails and API address" = "Hide emails and API address";
+"Leave empty to keep the hidden address" = "Leave empty to keep the hidden address";

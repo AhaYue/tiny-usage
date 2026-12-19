@@ -4,6 +4,26 @@ To release: add a `## [x.y.z]` section at the top with a `### English` and a `##
 
 发布新版本时，在最上面加一节 `## [x.y.z]`，分别写 `### English` 和 `### 中文` 两个列表，再推送 `vx.y.z` 标签。这一节会成为 GitHub Release 说明，应用内更新窗口按用户语言显示对应列表。
 
+## [1.4.5-personal]
+
+### English
+
+- Added an OpenAI API card for OpenAI or a compatible relay: enter a base URL and key in **Settings → OpenAI API** to see the balance, the models the key can call, and the current billing multiplier beside the balance (`≈` when estimated from today's or the latest day's charges).
+- Dollar amounts show as `$12.50`, always with two decimals.
+- The eye button now hides the API address together with account emails, in the panel and in the settings dialog.
+- With several Codex accounts, the one signed in to the local Codex CLI shows a **Current account** badge and appears first.
+- Codex accounts that CC Switch or a new `codex login` replaced keep their own cards, and their logins are renewed before they expire.
+- A Command Code window that hasn't been used yet no longer shows a wrong reset time.
+
+### 中文
+
+- 新增 OpenAI API 卡片，支持 OpenAI 和兼容中转站：在 **设置 → OpenAI API** 填写地址和密钥，即可查看余额、可调用的模型，余额右侧显示当前计费倍率（按今日或最近一天扣费估算时标为 `≈`）。
+- 美元金额统一显示为 `$12.50`，固定保留两位小数。
+- 小眼睛按钮现在会同时隐藏账号邮箱和 API 地址，面板和设置弹窗都生效。
+- 有多个 Codex 账号时，本机 Codex CLI 当前登录的账号会标为「当前账号」并排在最前。
+- 被 CC Switch 或重新 `codex login` 替换掉的 Codex 账号会保留自己的卡片，登录过期前自动续期。
+- Command Code 尚未使用的额度窗口不再显示错误的重置时间。
+
 ## [1.4.4-personal]
 
 ### English

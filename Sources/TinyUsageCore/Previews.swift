@@ -59,6 +59,13 @@ import SwiftUI
 #Preview("Command Code · 缓存用量") {
     PreviewFixtures.panel(PreviewFixtures.store([PreviewFixtures.commandCode(cached: true)]))
 }
+#Preview("Codex · 当前账号") { PreviewFixtures.panel(PreviewFixtures.codexAccounts(), hideEmail: false) }
+#Preview("Codex · 隐藏邮箱与 API 地址") { PreviewFixtures.panel(PreviewFixtures.codexAccounts(), hideEmail: true) }
+#Preview("OpenAI API · 中转站倍率") { PreviewFixtures.openAICard("openai-multiplier") }
+#Preview("OpenAI API · 官方模型") { PreviewFixtures.openAICard("openai-official") }
+#Preview("OpenAI API · 密钥额度") { PreviewFixtures.openAICard("openai-quota") }
+#Preview("OpenAI API · 密钥无效") { PreviewFixtures.openAICard("openai-rejected") }
+#Preview("OpenAI API · 无余额") { PreviewFixtures.openAICard("openai-unavailable") }
 #Preview("面板 · Gemini API") { PreviewFixtures.panel(PreviewFixtures.geminiStore()) }
 #Preview("Gemini API · 密钥无效") { PreviewFixtures.panel(PreviewFixtures.geminiStore(.rejected)) }
 #Preview("Gemini API · 连不上") { PreviewFixtures.panel(PreviewFixtures.geminiStore(.unreachable)) }

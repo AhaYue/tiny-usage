@@ -19,12 +19,17 @@ enum LocalSecretFile {
     }
 
     static func write(_ value: String, to name: String) throws {
-        let target = url(name)
+        try write(Data(value.utf8), at: url(name))
+    }
+
+    /// Any path, for secrets that live in a folder of their own (a saved Codex login).
+    static func write(_ data: Data, at target: URL) throws {
         let manager = FileManager.default
         try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Created 0600 from the start, then moved into place, so the key is never readable by others.
-        let staging = target.deletingLastPathComponent().appendingPathComponent(".\(name).\(UUID().uuidString)")
-        guard manager.createFile(atPath: staging.path, contents: Data(value.utf8),
+        let staging = target.deletingLastPathComponent()
+            .appendingPathComponent(".\(target.lastPathComponent).\(UUID().uuidString)")
+        guard manager.createFile(atPath: staging.path, contents: data,
                                  attributes: [.posixPermissions: 0o600]) else {
             throw CocoaError(.fileWriteUnknown)
         }

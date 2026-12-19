@@ -100,7 +100,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if !demo { updater = AppUpdater() }
         if !demo, RefreshMode.current != .manual { lastAutoRefresh = Date(); store.refresh() }
         if !demo, RefreshMode.current == .manual { store.checkCurrentAgy() }
-        if !demo { store.checkGeminiIfDue() }
+        if !demo { store.checkAPIKeys() }
         startTimer()
         let center = NSWorkspace.shared.notificationCenter
         workspaceObservers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
@@ -332,6 +332,58 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func configureOpenAI() {
+        guard !demo else { return }
+        hidePanel()
+        NSApp.activate(ignoringOtherApps: true)
+        defer { showPanel() }
+        let current = OpenAIConfiguration.load()
+        let dialog = NSAlert()
+        dialog.messageText = OpenAIConfiguration.name
+        dialog.informativeText = L("Use a trusted OpenAI or compatible API. The key is saved locally and sent only to this site. Enter a new key if you change the address.")
+        let address = NSTextField(frame: NSRect(x: 0, y: 62, width: 320, height: 24))
+        let hideAddress = current != nil && UserDefaults.standard.bool(forKey: AccountEmailPrivacy.defaultsKey)
+        if hideAddress {
+            address.placeholderString = L("Leave empty to keep the hidden address")
+        } else {
+            address.stringValue = current?.base.absoluteString ?? OpenAIConfiguration.defaultAddress
+        }
+        let key = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        key.placeholderString = current == nil ? L("API key") : L("Leave empty to keep the current key")
+        let form = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 108))
+        for (title, field) in [(L("API base URL"), address), (L("API key"), key)] {
+            let label = NSTextField(labelWithString: title)
+            label.font = .systemFont(ofSize: 11)
+            label.textColor = .secondaryLabelColor
+            label.frame = NSRect(x: 0, y: field.frame.maxY + 3, width: 320, height: 16)
+            form.addSubview(label)
+            form.addSubview(field)
+        }
+        address.nextKeyView = key
+        key.nextKeyView = address
+        dialog.accessoryView = form
+        dialog.addButton(withTitle: L("Save"))
+        dialog.addButton(withTitle: L("Cancel")).keyEquivalent = "\u{1b}"
+        if OpenAIConfiguration.isConfigured { dialog.addButton(withTitle: L("Remove key")).hasDestructiveAction = true }
+        dialog.window.initialFirstResponder = address
+        while true {
+            do {
+                switch dialog.runModal() {
+                case .alertFirstButtonReturn:
+                    let entered = address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let url = hideAddress && entered.isEmpty ? current?.base.absoluteString ?? "" : entered
+                    try OpenAIConfiguration(address: url, key: key.stringValue, current: current).save()
+                case .alertThirdButtonReturn: try OpenAIConfiguration.remove()
+                default: return
+                }
+                store.openAIConfigurationChanged()
+                return
+            } catch {
+                alert(OpenAIConfiguration.name, error.localizedDescription)
+            }
+        }
+    }
+
     private func configureGemini() {
         guard !demo else { return }
         hidePanel()
@@ -404,8 +456,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 guard let self, !self.isSleeping else { return }
                 self.renderTitle()
-                // The Gemini key keeps its own half-hour clock, whatever the refresh setting.
-                if !self.demo { self.store.checkGeminiIfDue() }
+                // API keys keep their own half-hour clock, whatever the refresh setting.
+                if !self.demo { self.store.checkAPIKeys() }
                 // The redraw above is every minute; reading files and the network follows the
                 // user's refresh setting.
                 let now = Date()
@@ -479,7 +531,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if panel?.isVisible == true { hidePanel() } else { showPanel() }
     }
     private func showPanel() {
-        if !demo { store.checkCurrentAgy() }
+        if !demo {
+            store.checkCurrentAgy()
+            store.checkCurrentCodex()
+        }
         if panel?.isVisible == true { panel?.makeKey(); return }
         let panel = QuotaPanel(contentRect: NSRect(x: 0, y: 0, width: PopoverMetrics.width, height: 500),
                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -561,7 +616,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             refresh: { [weak self] in
                 guard let self, !self.demo else { return }
                 self.store.refresh(force: true)
-                self.store.checkGeminiIfDue(force: true)
+                self.store.checkAPIKeys(force: true)
             },
             antigravityEnabled: { AntigravityConfiguration.isEnabled },
             setAntigravityEnabled: { [weak self] on in
@@ -575,6 +630,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             configureCommandCode: { [weak self] in self?.configureCommandCode() },
             configureGemini: { [weak self] in self?.configureGemini() },
             copyGeminiKey: { [weak self] in self?.copyGeminiKey() ?? false },
+            configureOpenAI: { [weak self] in self?.configureOpenAI() },
+            copyOpenAIKey: { [weak self] in
+                guard let self, !self.demo, let key = OpenAIConfiguration.load()?.key else { return false }
+                NSPasteboard.general.clearContents()
+                return NSPasteboard.general.setString(key, forType: .string)
+            },
             openDataFolder: {
                 try? FileManager.default.createDirectory(at: LiveUsageDataSource.supportDirectory, withIntermediateDirectories: true)
                 NSWorkspace.shared.open(LiveUsageDataSource.supportDirectory)

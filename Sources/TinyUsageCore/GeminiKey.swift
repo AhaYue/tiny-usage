@@ -55,14 +55,14 @@ enum GeminiKeyConfiguration {
     private static let legacyKeychainService = "TinyUsage-gemini-api"
 
     static var isConfigured: Bool {
-        credentialsAllowed && (LocalSecretFile.exists(keyFile) || UserDefaults.standard.bool(forKey: configuredKey))
+        APIKey.credentialsAllowed && (LocalSecretFile.exists(keyFile) || UserDefaults.standard.bool(forKey: configuredKey))
     }
 
     /// nil removes the key.
     static func save(_ key: String?) throws {
-        guard credentialsAllowed else { throw ConfigurationError.saveFailed }
+        guard APIKey.credentialsAllowed else { throw ConfigurationError.saveFailed }
         if let key {
-            guard let key = validKey(key) else { throw ConfigurationError.missingKey }
+            guard let key = APIKey.validKey(key) else { throw ConfigurationError.missingKey }
             do { try LocalSecretFile.write(key, to: keyFile) } catch { throw ConfigurationError.saveFailed }
         } else {
             do { try LocalSecretFile.remove(keyFile) } catch { throw ConfigurationError.removeFailed }
@@ -74,8 +74,8 @@ enum GeminiKeyConfiguration {
 
     /// No dialog: a background check and the copy click just read the file.
     static func key() -> String? {
-        guard credentialsAllowed else { return nil }
-        return validKey(LocalSecretFile.read(keyFile))
+        guard APIKey.credentialsAllowed else { return nil }
+        return APIKey.validKey(LocalSecretFile.read(keyFile))
     }
 
     /// Best effort and silent. An item the keychain won't let go of without asking just stays.
@@ -86,45 +86,15 @@ enum GeminiKeyConfiguration {
         _ = KeychainAccess.perform { SecItemDelete(query as CFDictionary) }
     }
 
-    static func validKey(_ value: String?) -> String? {
-        guard let key = value?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty,
-              key.utf8.allSatisfy({ (33...126).contains($0) }) else { return nil }
-        return key
-    }
-
-    /// "AQ.A••••xYz9": enough to tell two keys apart, never enough to use one.
-    static func hint(for key: String) -> String {
-        guard key.count > 10 else { return String(repeating: "•", count: 8) }
-        return "\(key.prefix(4))••••\(key.suffix(4))"
-    }
-
     /// Identifies the key without storing it, so a result for a replaced key is thrown away.
     static func keyID(_ key: String) -> String {
         SHA256.hash(data: Data(key.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
-
-    private static var credentialsAllowed: Bool {
-        let env = ProcessInfo.processInfo.environment
-        return env["TINY_USAGE_TEST_HOME"] == nil && KeychainAccess.newUserSessionID == nil
-            && env["XCODE_RUNNING_FOR_PREVIEWS"] != "1"
-            && !CommandLine.arguments.contains(where: ["--demo", "--render-preview", "--smoke-test"].contains)
-    }
-
 }
 
 /// The last check of the key. Holds no secret, so it is cached on disk and shown at launch.
 struct GeminiKeyStatus: Codable, Equatable {
-    enum State: String, Codable {
-        /// Saved, first check still running.
-        case checking
-        case working
-        /// Google refused the key: wrong, deleted or its project disabled.
-        case rejected
-        /// No answer this time (network, Google, rate limit). The models are the last known ones.
-        case unreachable
-        /// Marked saved but no key file: one kept in the keychain by an older build. Asks for it again.
-        case unreadable
-    }
+    typealias State = APIKeyState
 
     var state: State
     var models: [String]
@@ -162,7 +132,7 @@ enum GeminiKeyProbe {
         let known = previous?.keyID == id ? previous?.models ?? [] : []
         func status(_ state: GeminiKeyStatus.State, _ models: [String]) -> GeminiKeyStatus {
             GeminiKeyStatus(state: state, models: models, checkedAt: now,
-                            keyHint: GeminiKeyConfiguration.hint(for: key), keyID: id)
+                            keyHint: APIKey.hint(for: key), keyID: id)
         }
 
         var request = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000")!,
@@ -218,7 +188,7 @@ extension UsageStore {
         checkingGemini = true
         if gemini == nil {
             gemini = GeminiKeyStatus(state: .checking, models: [], checkedAt: nil,
-                                     keyHint: GeminiKeyConfiguration.hint(for: key), keyID: GeminiKeyConfiguration.keyID(key))
+                                     keyHint: APIKey.hint(for: key), keyID: GeminiKeyConfiguration.keyID(key))
         }
         Task {
             let result = await GeminiKeyProbe.check(key: key, previous: previous)
@@ -235,7 +205,7 @@ extension UsageStore {
         checkingGemini = false
         gemini = GeminiKeyConfiguration.key().map {
             GeminiKeyStatus(state: .checking, models: [], checkedAt: nil,
-                            keyHint: GeminiKeyConfiguration.hint(for: $0), keyID: GeminiKeyConfiguration.keyID($0))
+                            keyHint: APIKey.hint(for: $0), keyID: GeminiKeyConfiguration.keyID($0))
         }
         checkGeminiIfDue(force: true)
     }

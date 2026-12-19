@@ -252,7 +252,8 @@ enum CommandCodeUsage {
     private static func window(_ value: Any?) -> Reading.Window? {
         guard let window = value as? [String: Any], let used = number(window["used"]),
               let cap = number(window["cap"]), cap > 0 else { return nil }
-        let reset = number(window["resetAt"]).map { Date(timeIntervalSince1970: $0 / 1000) }
+        // An unused window reports 0: it has no reset until the first request starts its clock.
+        let reset = number(window["resetAt"]).flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0 / 1000) : nil }
         return Reading.Window(remaining: LiveUsageDataSource().remainingPercent(fromUsed: used / cap * 100), resetAt: reset)
     }
 

@@ -18,6 +18,8 @@ final class UsageStore: ObservableObject {
 
     @Published private(set) var antigravityAccounts: [AntigravityAccount] = []
     @Published private(set) var currentAgyEmail: String?
+    @Published private(set) var currentCodexID: String?
+    private var codexIdentityCheck: Task<Void, Never>?
     @Published private(set) var refreshingAgy: Set<UUID> = []
     @Published var connectingAgy = false
     private var identityCheck: Task<Void, Never>?
@@ -31,9 +33,11 @@ final class UsageStore: ObservableObject {
     @Published var checkingGemini = false
     @Published var geminiBalance: GeminiKeyConfiguration.ManualBalance?
     var geminiRevision = 0
+    @Published var openAI: OpenAIStatus?
+    @Published var openAITask: Task<Void, Never>?
 
     init(services: [ServiceStatus]? = nil, accounts: [AntigravityAccount] = [], currentAgyEmail: String? = nil,
-         agyQuery: @escaping () -> AntigravityQuery? = AntigravityQuery.installed,
+         currentCodexID: String? = nil, agyQuery: @escaping () -> AntigravityQuery? = AntigravityQuery.installed,
          schedule: AdaptiveUsageSchedule = AdaptiveUsageSchedule(), gemini: GeminiKeyStatus? = nil,
          geminiBalance: GeminiKeyConfiguration.ManualBalance? = nil) {
         self.geminiBalance = services == nil ? GeminiKeyConfiguration.balance() : geminiBalance
@@ -44,6 +48,7 @@ final class UsageStore: ObservableObject {
         self.services = services ?? source.initialStatuses(accounts: profiles)
         self.antigravityAccounts = profiles
         self.currentAgyEmail = currentAgyEmail
+        self.currentCodexID = currentCodexID
     }
 
     var menuBarServices: [ServiceStatus] {
@@ -65,8 +70,28 @@ final class UsageStore: ObservableObject {
         return antigravityAccounts.contains { $0.email == currentAgyEmail && $0.matches(status) }
     }
 
+    // A login switch can move the current account to a different card before the next quota refresh.
+    var currentCodexName: String? {
+        guard let currentCodexID, !currentCodexID.isEmpty else { return nil }
+        let cards = services.filter { $0.providerTitle == "Codex" && ($0.isAvailable || $0.isStale || $0.name == "Codex") }
+        guard cards.count > 1, let match = cards.first(where: { $0.account?.id == currentCodexID }) else { return nil }
+        return match.name
+    }
+
+    func checkCurrentCodex() {
+        codexIdentityCheck?.cancel()
+        currentCodexID = nil
+        guard services.contains(where: { $0.name.hasPrefix("Codex ") }) else { return }
+        codexIdentityCheck = Task { [source] in
+            let id = await Task.detached { source.codexAccount(home: nil)?.id }.value
+            guard !Task.isCancelled else { return }
+            currentCodexID = id
+        }
+    }
+
     func sortedForDisplay(_ list: [ServiceStatus]) -> [ServiceStatus] {
-        list.sortedByDisplayOrder(prioritizing: isCurrentAgy)
+        let codex = currentCodexName
+        return list.sortedByDisplayOrder { $0.name == codex || isCurrentAgy($0) }
     }
 
     func checkCurrentAgy(due: Set<String> = []) {
@@ -273,6 +298,7 @@ final class UsageStore: ObservableObject {
             let profiles = antigravityAccounts.compactMap { account in services.first(where: account.matches) }
             self.forgetRecoveredDismissals(resolved + profiles)
             self.services = (resolved + profiles).sortedByDisplayOrder()
+            self.checkCurrentCodex()
         }
     }
 
@@ -330,7 +356,14 @@ struct LiveUsageDataSource {
         let claudeExtras = Self.distinct(ExtraAccount.claude, seen: claudeMain?.id) {
             Self.claudeAccount(configFile: $0.dir.appendingPathComponent(".claude.json"))
         }
-        let codexExtras = codexExtraAccounts(mainHome: codexMain)
+        let codexDirs = codexExtraAccounts(mainHome: codexMain)
+        // Accounts saved by Tiny Usage (seen in ~/.codex or kept by CC Switch) that no Codex home
+        // shows right now: the one CC Switch just switched away from keeps its card.
+        let owned = Set(([codexAccount(home: codexMain)?.id] + codexDirs.map { codexAccount(home: $0.dir)?.id })
+            .compactMap { $0 })
+        CodexAccountVault.sync(CodexAccountVault.sources(mainHome: codexMain))
+        _ = await withTimeout(seconds: 12) { await CodexAccountVault.renew(excluding: owned) }
+        let codexExtras = codexDirs + CodexAccountVault.accounts(excluding: owned)
 
         return await withTaskGroup(of: [ServiceStatus].self) { group in
             group.addTask {

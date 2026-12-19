@@ -40,6 +40,14 @@ final class CommandCodeTests: XCTestCase {
                        reading.periodEnd?.formatted(.dateTime.month(.abbreviated).day()))
     }
 
+    func testAnUnusedWindowHasNoReset() throws {
+        let unused = Data(#"{"windowLimits":{"fiveHour":{"used":0,"cap":3,"resetAt":0},"weekly":{"used":1,"cap":6,"resetAt":1798113554403}}}"#.utf8)
+        let reading = try XCTUnwrap(CommandCodeUsage.parse(credits: unused, subscription: nil, whoami: nil))
+        XCTAssertEqual(reading.fiveHour?.remaining, 100)
+        XCTAssertNil(reading.fiveHour?.resetAt)
+        XCTAssertNotNil(reading.weekly?.resetAt)
+    }
+
     func testPlanMatchingAndMissingPieces() throws {
         XCTAssertEqual(CommandCodeUsage.planKey("individual-goat-v2"), "individual-goat")
         XCTAssertEqual(CommandCodeUsage.planKey("INDIVIDUAL_PRO_V1"), "individual-pro-v1")

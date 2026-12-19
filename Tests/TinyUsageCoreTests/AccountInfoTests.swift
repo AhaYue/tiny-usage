@@ -99,6 +99,20 @@ final class AccountInfoTests: XCTestCase {
                         .withAccount(AccountInfo(email: "me@gmail.com")).titleWithAccount, "Codex (me@gmail.com)")
     }
 
+    @MainActor
+    func testCurrentCodexUsesAccountIDAndPrioritizesOnlyTheMatchingCard() {
+        let cards = PreviewFixtures.codexAccounts().services
+        let main = UsageStore(services: cards, currentCodexID: "personal")
+        XCTAssertEqual(main.currentCodexName, "Codex")
+        let switched = UsageStore(services: cards, currentCodexID: "work")
+        XCTAssertEqual(switched.currentCodexName, "Codex Work")
+        XCTAssertEqual(switched.sortedForDisplay(cards).map(\.name), ["Codex Work", "Codex"])
+        XCTAssertEqual(switched.menuBarServices.count, 2)
+        XCTAssertNil(UsageStore(services: cards).currentCodexName)
+        XCTAssertNil(UsageStore(services: cards, currentCodexID: "unknown").currentCodexName)
+        XCTAssertNil(UsageStore(services: [cards[0]], currentCodexID: "personal").currentCodexName)
+    }
+
     func testAccountEmailPrivacyMasksEmailWhenHidden() {
         XCTAssertEqual(AccountEmailPrivacy.displayText(for: "alex@example.com", hidden: false), "alex@example.com")
         XCTAssertEqual(AccountEmailPrivacy.displayText(for: "alex@example.com", hidden: true), "a****.com")

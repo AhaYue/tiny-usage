@@ -73,10 +73,10 @@ final class GeminiKeyTests: XCTestCase {
     }
 
     func testKeyValidationAndHint() {
-        XCTAssertEqual(GeminiKeyConfiguration.validKey("  AIzaFixture\n"), "AIzaFixture")
-        XCTAssertNil(GeminiKeyConfiguration.validKey("   "))
-        XCTAssertNil(GeminiKeyConfiguration.validKey("has space"))
-        XCTAssertEqual(GeminiKeyConfiguration.hint(for: "short"), "••••••••")
+        XCTAssertEqual(APIKey.validKey("  AIzaFixture\n"), "AIzaFixture")
+        XCTAssertNil(APIKey.validKey("   "))
+        XCTAssertNil(APIKey.validKey("has space"))
+        XCTAssertEqual(APIKey.hint(for: "short"), "••••••••")
         XCTAssertNotEqual(GeminiKeyConfiguration.keyID("a"), GeminiKeyConfiguration.keyID("b"))
     }
 

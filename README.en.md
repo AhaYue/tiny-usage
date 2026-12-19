@@ -52,7 +52,7 @@ Or [download the DMG](https://github.com/AhaYue/tiny-usage/releases/latest/downl
 
 If macOS blocks the first launch, go to **System Settings → Privacy & Security → Open Anyway**.
 
-Use your existing Claude Code and Codex logins. Antigravity turns on automatically if installed (otherwise hidden by default and toggleable in **Settings → Antigravity**). To connect OpenCode Go, open **Settings → OpenCode Go**. Command Code shows up on its own when its CLI is signed in; to use another key, open **Settings → Command Code**. To add a Gemini API key, open **Settings → Gemini API**.
+Use your existing Claude Code and Codex logins. Antigravity turns on automatically if installed (otherwise hidden by default and toggleable in **Settings → Antigravity**). To connect OpenCode Go, open **Settings → OpenCode Go**. Command Code shows up on its own when its CLI is signed in; to use another key, open **Settings → Command Code**. To add a Gemini API key, open **Settings → Gemini API**. For OpenAI or a compatible relay, use **Settings → OpenAI API**.
 
 ## Features
 
@@ -60,6 +60,8 @@ Use your existing Claude Code and Codex logins. Antigravity turns on automatical
 - **Reset timing**: A tick on each quota bar shows how close it is to resetting.
 - **Details panel**: Click for exact percentages, reset countdowns, and available reset credits.
 - **Two Antigravity accounts** appear together. Refresh either one from the top right of its card.
+- **OpenAI API** shows supported models, balances and billing multipliers.
+- **Privacy**: Click the eye to hide account emails and the API address together.
 - **Service visibility**: Choose which services appear in the menu bar.
 - **Colors**: Choose default, subtle, or custom colors.
 - **Language**: Use English, Simplified Chinese, or your system language.
@@ -69,7 +71,7 @@ Use your existing Claude Code and Codex logins. Antigravity turns on automatical
 
 I built Tiny Usage for a little peace of mind. I can glance at the menu bar to see how much quota I have left and when it resets. That’s as far as I plan to take it. It’s just a scrappy little tool.
 
-To keep the app lightweight, I’ll continue to support quota tracking for Claude, Codex, Antigravity, OpenCode Go, and Command Code only. I won’t add other providers, third-party API routers, or API account balance checks.
+API cards are optional and appear only in the details panel.
 
 ## How Tiny Usage reads your quota
 
@@ -80,13 +82,16 @@ No sign-up required. Your Mac queries providers directly. Tiny Usage has no back
 
 - **Claude Code**: On first launch, Tiny Usage backs up your settings and connects to your existing `statusLine`. It keeps the original command running and saves only quota percentages and reset times. If data is stale, it can run `/usage` with your CLI login. Use **Settings → About → Claude status line → Disconnect** to restore the original status line and turn off automatic reconnection.
 - **Claude details (optional)**: Authorize your Claude Code or Claude Desktop login from the Claude card to see model limits and reset credits. Tiny Usage requests Keychain access after you confirm and only reads the credentials.
-- **Codex**: Uses your CLI login to query quota and reads session history from the same Codex directory, including a custom `CODEX_HOME`.
+- **Codex**: Uses your CLI login to query quota and reads session history from the same Codex directory, including a custom `CODEX_HOME`. When multiple Codex accounts are visible, opening the panel or refreshing checks the main local login and puts the matching card first with a **Current account** badge.
 - **Antigravity** shows 5-hour and weekly quotas for Gemini and Claude + GPT through the desktop app’s local service or `agy -p /usage` by default.
 - **Two Antigravity accounts (optional)** require agy 1.5.28 or later. Tiny Usage checks the private login folder before sign-in, even when Terminal is signed out. Use **Settings → Add Antigravity account** once for each account, including your current one. Only added accounts appear. agy saves each login in its own private local file inside the Tiny Usage data folder. **Disconnect account** removes that separate login and its cached usage.
 - **Current in agy** follows `agy login --status`. In this mode the menu bar shows only the matching account. Opening the panel or refreshing checks again. Background refreshes update only the current account. The refresh button at the top of the panel updates both. The current account appears first, and each card runs `agy usage --json` independently without switching the terminal login. Unverified readings are discarded. Cached readings show their last update time.
 - **OpenCode Go**: Reuse the `opencode-go` API key or enter a personal key for the subscription’s workspace. Manually entered keys are stored in Keychain. See 5-hour, weekly, and monthly limits, or click **Open billing** for the workspace credit balance.
 - **Command Code**: Reuse the key `commandcode login` saved, or enter your own. See 5-hour and weekly limits, the month’s remaining credits, and when the plan period ends. Reading them spends no credits.
 - **Gemini API**: Enter one Google AI Studio key, kept in Tiny Usage’s data folder and readable only by your account. Every 30 minutes Tiny Usage lists models to confirm the key works, which uses no tokens. Google offers no API for quota or balance, so the card shows only whether the key works and which models it can call, plus a balance you can note down yourself; click the card to copy the key.
+- **OpenAI API** accepts one trusted base URL and API key under **Settings → OpenAI API**, for example `https://api.openai.com/v1` or `https://relay.example.com/v1`. The key is stored in a local file readable only by your account. Enter it again when changing the address. The card refreshes every 30 minutes or on demand. Click its header to copy the key.
+- **Balance** supports common `credit_grants`, `subscription` + `usage`, New API, Sub2API, OpenRouter and DeepSeek formats. Key quotas are distinct from account balances. The card keeps raw units when the site supplies no conversion. With a regular OpenAI key, follow the link to the [billing page](https://platform.openai.com/settings/organization/billing/overview) for your balance.
+- **Billing multiplier** appears beside the balance when available. If the site omits it, `≈` marks an estimate from actual charges divided by base cost for today or the most recent day with usage. Click the model count to expand the list.
 
 </details>
 

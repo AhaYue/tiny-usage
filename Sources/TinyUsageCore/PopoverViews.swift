@@ -164,7 +164,8 @@ struct PopoverView: View {
         let visible = store.services
             .filter { ($0.isAvailable || $0.isStale) && Self.supported($0) }
         let setup = Self.needsSetup(store.services)
-        if !visible.isEmpty || !setup.isEmpty || store.gemini != nil {
+        let currentCodex = store.currentCodexName
+        if !visible.isEmpty || !setup.isEmpty || store.gemini != nil || store.openAI != nil {
             // Each provider is its own card — the card border carries the hierarchy, so there are
             // no dividers or rails between them (design v2.9).
             VStack(spacing: 11) {
@@ -175,6 +176,7 @@ struct PopoverView: View {
                                     onAuthorize: recovery == nil ? resetHint(for: service) : nil,
                                     onConfigureOpenCode: service.name == OpenCodeGoConfiguration.name ? settings.configureOpenCodeGo
                                         : service.name == CommandCodeConfiguration.name ? settings.configureCommandCode : nil,
+                                    currentCodex: service.name == currentCodex,
                                     agy: store.antigravityAccounts.first(where: { $0.matches(service) }).map { account in
                                         AntigravityCardAction(current: account.email == store.currentAgyEmail,
                                             refreshing: store.refreshingAgy.contains(account.id),
@@ -182,8 +184,12 @@ struct PopoverView: View {
                                     })
                     } else {
                         SetupCard(service: service, settings: settings, recovery: recovery,
-                                  refreshing: store.isRefreshing)
+                                  refreshing: store.isRefreshing, currentCodex: service.name == currentCodex)
                     }
+                }
+                if let status = store.openAI {
+                    OpenAIKeyCard(status: status, checking: store.openAITask != nil, now: now,
+                                  copyKey: settings.copyOpenAIKey, configure: settings.configureOpenAI)
                 }
                 if let gemini = store.gemini {
                     GeminiKeyCard(status: gemini, balance: store.geminiBalance, checking: store.checkingGemini, now: now,
@@ -291,6 +297,8 @@ struct PopoverSettings {
     var configureCommandCode: () -> Void = {}
     var configureGemini: () -> Void = {}
     var copyGeminiKey: () -> Bool = { false }
+    var configureOpenAI: () -> Void = {}
+    var copyOpenAIKey: () -> Bool = { false }
     var openDataFolder: () -> Void
     var about: () -> Void
     /// False in dev builds without a feed, where the row is hidden.
@@ -392,6 +400,8 @@ struct SettingsFace: View {
                     action: settings.configureOpenCodeGo)
                 row(CommandCodeConfiguration.iconName, CommandCodeConfiguration.name, L("Reads the Command Code CLI key or your own."),
                     brandIcon: true, action: settings.configureCommandCode)
+                row("codex", OpenAIConfiguration.name, L("Models and balance for OpenAI or a relay."),
+                    brandIcon: true, action: settings.configureOpenAI)
                 row(GeminiKeyConfiguration.iconName, GeminiKeyConfiguration.name, L("Checks the key every 30 minutes."),
                     brandIcon: true, action: settings.configureGemini)
 
@@ -857,6 +867,7 @@ struct ServiceCard: View {
     /// Shown as a quiet link at the bottom of a live Claude card that has no reset passes yet.
     var onAuthorize: (() -> Void)? = nil
     var onConfigureOpenCode: (() -> Void)? = nil
+    var currentCodex = false
     var agy: AntigravityCardAction? = nil
 
     /// Opens the renewal-pass list. The chip already carries the count and the nearest expiry, so
@@ -871,7 +882,8 @@ struct ServiceCard: View {
             if !providerPanels.isEmpty {
                 VStack(alignment: .leading, spacing: 7) {
                     ForEach(Array(providerPanels.enumerated()), id: \.offset) { index, panel in
-                        ProviderPanel(panel: panel.promotingLoneWindow(), now: now, agy: index == 0 ? agy : nil)
+                        ProviderPanel(panel: panel.promotingLoneWindow(), now: now,
+                                      currentCodex: index == 0 && currentCodex, agy: index == 0 ? agy : nil)
                             .padding(.top, index > 0 ? 8 : 0)
                     }
                     ForEach(Array(modelLimitRows.enumerated()), id: \.offset) { _, row in
@@ -1197,17 +1209,12 @@ struct PanelData {
 struct ProviderPanel: View {
     let panel: PanelData
     let now: Date
+    var currentCodex = false
     var agy: AntigravityCardAction? = nil
 
     private static let clockFormatter: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "HH:mm"; return f
     }()
-
-    /// Shared across every card so one click masks or reveals all account e-mails together.
-    @AppStorage(AccountEmailPrivacy.defaultsKey) private var hideAccountEmail = false
-    @Environment(\.hideAccountEmailOverride) private var hideAccountEmailOverride
-
-    private var isEmailHidden: Bool { hideAccountEmailOverride ?? hideAccountEmail }
 
     private var trimmedEmail: String? {
         guard let raw = panel.email?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
@@ -1282,14 +1289,8 @@ struct ProviderPanel: View {
                             .lineLimit(1)
                             .fixedSize()
                     }
-                    if agy?.current == true {
-                        Text(L("Current in agy"))
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.tint)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.1)))
-                            .fixedSize()
-                    }
+                    if agy?.current == true { CurrentAccountBadge(title: L("Current in agy")) }
+                    if currentCodex { CurrentAccountBadge(title: L("Current account")) }
                 }
                 .layoutPriority(1)
                 Spacer(minLength: 0)
@@ -1309,33 +1310,48 @@ struct ProviderPanel: View {
                 }
             }
             if let email = trimmedEmail {
-                emailRow(email)
+                PrivateAccountText(value: email, isAddress: false).padding(.leading, 19)
             }
         }
     }
+}
 
-    private func emailRow(_ email: String) -> some View {
-        let hidden = isEmailHidden
-        let displayed = AccountEmailPrivacy.displayText(for: email, hidden: hidden)
-        let toggleLabel = hidden ? L("Show account email") : L("Hide account email")
-        return HStack(spacing: 6) {
-            if hidden {
-                Text(displayed)
-                    .font(.system(size: 11, weight: .regular))
-                    .foregroundStyle(Color.primary.opacity(0.42))
-                    .lineLimit(1)
-            } else {
-                Text(displayed)
-                    .font(.system(size: 11, weight: .regular))
-                    .foregroundStyle(Color.primary.opacity(0.42))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(email)
+private struct CurrentAccountBadge: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.tint)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Capsule().fill(Color.accentColor.opacity(0.1)))
+            .fixedSize()
+    }
+}
+
+/// One preference protects every account row, including the relay host.
+struct PrivateAccountText: View {
+    let value: String
+    let isAddress: Bool
+    @AppStorage(AccountEmailPrivacy.defaultsKey) private var hideAccountEmail = false
+    @Environment(\.hideAccountEmailOverride) private var hideAccountEmailOverride
+
+    var body: some View {
+        let hidden = hideAccountEmailOverride ?? hideAccountEmail
+        let toggleLabel = hidden ? L("Show emails and API address") : L("Hide emails and API address")
+        HStack(spacing: 6) {
+            Group {
+                if hidden {
+                    Text(isAddress ? AccountEmailPrivacy.maskedText : AccountEmailPrivacy.masked(value))
+                } else {
+                    Text(verbatim: value).truncationMode(.middle).help(value)
+                }
             }
-            Spacer(minLength: 4)
-            Button {
-                hideAccountEmail.toggle()
-            } label: {
+            .font(.system(size: 11, weight: .regular))
+            .foregroundStyle(Color.primary.opacity(isAddress ? 0.6 : 0.42))
+            .lineLimit(1)
+            if !isAddress { Spacer(minLength: 4) }
+            Button { hideAccountEmail.toggle() } label: {
                 Image(systemName: hidden ? "eye.slash" : "eye")
                     .font(.system(size: 11, weight: .regular))
                     .foregroundStyle(Color.primary.opacity(0.42))
@@ -1347,9 +1363,7 @@ struct ProviderPanel: View {
             .help(toggleLabel)
             .accessibilityLabel(toggleLabel)
         }
-        .padding(.leading, 19)
     }
-
 }
 
 private struct HideAccountEmailOverrideKey: EnvironmentKey {
@@ -1497,6 +1511,7 @@ struct SetupCard: View {
     let settings: PopoverSettings
     var recovery: ClaudeUsageHelp? = nil
     var refreshing = false
+    var currentCodex = false
     @AppStorage(AccountEmailPrivacy.defaultsKey) private var hideAccountEmail = false
     @Environment(\.hideAccountEmailOverride) private var hideAccountEmailOverride
 
@@ -1508,6 +1523,7 @@ struct SetupCard: View {
                 BrandIconView(iconName: service.iconName, size: 16)
                 Text(service.titleWithAccount(hideEmail: isEmailHidden))
                     .font(.system(size: 13, weight: .semibold))
+                if currentCodex { CurrentAccountBadge(title: L("Current account")) }
                 Spacer()
                 if refreshing {
                     ProgressView().controlSize(.mini)

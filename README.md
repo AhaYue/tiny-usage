@@ -52,7 +52,7 @@ brew install --cask ahayue/tap/tiny-usage
 
 如果 macOS 拦截首次启动，前往 **系统设置 → 隐私与安全性 → 仍要打开**。
 
-已登录的 Claude Code、Codex 和已安装的 Antigravity 可以直接使用（未安装时 Antigravity 默认隐藏，可在 **设置 → Antigravity** 手动开启）。OpenCode Go 在 **设置 → OpenCode Go** 接入；已登录 Command Code CLI 时自动显示，也可在 **设置 → Command Code** 改用自己的密钥；Gemini API 密钥在 **设置 → Gemini API** 填写。
+已登录的 Claude Code、Codex 和已安装的 Antigravity 可以直接使用（未安装时 Antigravity 默认隐藏，可在 **设置 → Antigravity** 手动开启）。OpenCode Go 在 **设置 → OpenCode Go** 接入；已登录 Command Code CLI 时自动显示，也可在 **设置 → Command Code** 改用自己的密钥；Gemini API 密钥在 **设置 → Gemini API** 填写。OpenAI 或兼容中转站请在 **设置 → OpenAI API** 中添加。
 
 ## 功能
 
@@ -60,6 +60,8 @@ brew install --cask ahayue/tap/tiny-usage
 - **重置进度**：额度条上的竖线标记距离重置还有多久。
 - **详情面板**：点开查看剩余百分比、重置倒计时和可用的重置卡。
 - **Antigravity 双账号**：在同一面板查看两个账号的额度，点卡片右上角单独刷新。
+- **OpenAI API**：查看支持的模型、余额和计费倍率。
+- **隐私**：点眼睛图标可同时隐藏账号邮箱和 API 地址。
 - **服务显示**：选择哪些服务出现在菜单栏。
 - **配色**：支持默认、低调或自定义配色。
 - **语言**：支持简体中文、English，也可跟随系统。
@@ -69,7 +71,7 @@ brew install --cask ahayue/tap/tiny-usage
 
 Tiny Usage 就是图个省心。抬眼看看还剩多少额度、什么时候重置，就够了。维护范围也就到这儿，说到底就是个破工具。
 
-为了让 App 保持轻量，后续只维护 Claude、Codex、Antigravity、OpenCode Go 和 Command Code 的额度显示，不接入其他服务或第三方 API 路由，也不提供 API 账户余额查询。
+API 卡片按需开启，仅在详情面板显示。
 
 ## 用量从哪里来
 
@@ -80,13 +82,16 @@ Tiny Usage 就是图个省心。抬眼看看还剩多少额度、什么时候重
 
 - **Claude Code**：首次启动会自动接入并保留原有的 `statusLine`，备份配置，只采集额度百分比和重置时间。缺少新数据时，会尝试用已登录的 CLI 执行 `/usage`。在 **设置 → 关于 → Claude 状态栏 → 移除接入**可恢复原状，之后不会自动重新接入。
 - **Claude 明细（可选）**：在 Claude 卡片授权使用 Claude Code 或 Claude 桌面应用的登录，可获取模型配额和重置卡。确认后才请求钥匙串权限，凭据只读。
-- **Codex**：使用已有的 CLI 登录查询配额，并读取同一 Codex 目录的本地会话记录，支持自定义 `CODEX_HOME`。
+- **Codex**：使用已有的 CLI 登录查询配额，并读取同一 Codex 目录的本地会话记录，支持自定义 `CODEX_HOME`。显示多个 Codex 账号时，打开面板或刷新会核对本地主登录，将匹配的账号置顶并标为「当前账号」。
 - **Antigravity** 默认通过桌面应用的本地服务或 `agy -p /usage` 显示 Gemini 与 Claude + GPT 的 5 小时和每周额度。
 - **Antigravity 双账号（可选）** 需要 agy 1.5.28 或更高版本。添加前会检查独立登录目录，无需先登录终端。在 **设置 → 添加 Antigravity 账号** 分别登录两个账号，包括当前账号。添加后只显示已添加的账号。agy 将每份登录凭据单独保存在 Tiny Usage 数据目录下仅本人可访问的本地文件中。选择 **断开账号** 可删除对应的独立登录和缓存。
 - **当前账号** 由 `agy login --status` 确认。双账号模式下，菜单栏只显示匹配的账号，打开面板或刷新时重新检测。后台只刷新当前账号，面板顶部的刷新按钮可同时更新两个账号。当前账号排在前面，两张卡片独立执行 `agy usage --json`，不会切换终端登录。邮箱无法核实时丢弃结果，有缓存时标明上次更新时间。
 - **OpenCode Go**：复用 `opencode-go` 的 API key，或填写套餐所在工作区的个人 key。手动填写的 key 存在钥匙串。支持 5 小时、每周和月度额度；点 **打开账单** 可查看工作区充值余额。
 - **Command Code**：复用 `commandcode login` 保存的密钥，或填写自己的密钥。显示 5 小时、每周额度、本月剩余积分和套餐有效期，读取不消耗积分。
 - **Gemini API**：填写一个 Google AI Studio 密钥，保存在 Tiny Usage 数据文件夹里，只有你的账号能读取。每 30 分钟列出一次模型来确认密钥可用，不消耗 token。Google 没有提供查询额度或余额的接口，所以卡片只显示是否可用和可调用的模型，余额可以自己填写一个数记在卡片上；点卡片即可复制密钥。
+- **OpenAI API** 在 **设置 → OpenAI API** 填写一组可信的 API 基础地址和密钥，例如 `https://api.openai.com/v1` 或 `https://relay.example.com/v1`。密钥保存在仅本人可读的本地文件中，换地址需重新填写。每 30 分钟查询一次，也可手动刷新。点卡片顶部复制密钥。
+- **余额** 支持部分中转站的 `credit_grants`、`subscription` + `usage`、New API、Sub2API、OpenRouter 和 DeepSeek 格式。密钥额度与账户余额分开显示，站点未提供换算信息时保留原始单位。OpenAI 官方普通密钥可点卡片链接前往[账单页](https://platform.openai.com/settings/organization/billing/overview)查看余额。
+- **计费倍率** 显示在余额右侧。优先采用站点返回的倍率，否则按今日或最近有消费的一天的实际扣费与基础费用之比估算，标为 `≈`。没有可用数据时隐藏。点击模型数量可展开列表。
 
 </details>
 

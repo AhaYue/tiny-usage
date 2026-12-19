@@ -35,8 +35,6 @@
 "No Claude or Codex usage data yet" = "暂无 Claude 或 Codex 用量数据";
 "%@: couldn't get the latest data" = "%@：无法获取最新数据";
 "popover.unavailable.dismiss" = "收起提示";
-"Show account email" = "显示账号邮箱";
-"Hide account email" = "隐藏账号邮箱";
 "Waiting for Codex local usage to update." = "等待 Codex 本地用量更新。";
 
 /* Claude guidance and authorization */
@@ -251,3 +249,28 @@
 "Valid until" = "有效期至";
 "Credits %@ left" = "积分剩余 %@";
 "Credits %@ used" = "积分已用 %@";
+
+/* OpenAI-compatible API */
+"Models and balance for OpenAI or a relay." = "查看 OpenAI 或中转站的模型与余额。";
+"Use a trusted OpenAI or compatible API. The key is saved locally and sent only to this site. Enter a new key if you change the address." = "请填写 OpenAI 或可信中转站的地址。密钥保存在本机，仅发送到该站点。更换地址时需重新输入密钥。";
+"API base URL" = "API 地址（Base URL）";
+"Enter an HTTPS base URL without credentials, a query or a fragment." = "请填写 HTTPS 基础地址，不要包含用户名、密码、查询参数或片段。";
+"Enter an API key for this address." = "请输入此地址对应的 API 密钥。";
+"Couldn't save the API settings." = "无法保存 API 设置。";
+"Couldn't remove the API settings." = "无法移除 API 设置。";
+"Copy the API key" = "复制 API 密钥";
+"API settings" = "API 设置";
+"View balance on OpenAI" = "前往 OpenAI 查看余额";
+"Balance unavailable" = "暂时无法查询余额";
+"Models unavailable" = "暂无模型列表";
+"Account quota" = "账户剩余额度";
+"Key quota" = "密钥剩余额度";
+"Multiplier" = "倍率";
+"The API rejected this key." = "该站点拒绝了此密钥。";
+"Billing multiplier reported by the API." = "接口返回的计费倍率。";
+"Estimated from today’s charges." = "按今日扣费估算。";
+"Estimated from the most recent day with usage." = "按最近有消费的一天估算。";
+"Current account" = "当前账号";
+"Show emails and API address" = "显示邮箱和 API 地址";
+"Hide emails and API address" = "隐藏邮箱和 API 地址";
+"Leave empty to keep the hidden address" = "留空保留已隐藏的地址";
