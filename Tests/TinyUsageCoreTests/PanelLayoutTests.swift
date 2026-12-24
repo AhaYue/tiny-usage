@@ -6,6 +6,10 @@ final class PanelLayoutTests: XCTestCase {
         let families = ["Claude", "Codex", "Codex", "Antigravity", "Antigravity", "OpenCode Go", "openai"]
         XCTAssertEqual(PanelGrid.defaultSizes(families: families),
                        [.medium, .small, .small, .small, .small, .medium, .medium])
+        XCTAssertEqual(PanelGrid.defaultSizes(families: [PanelCardID.openAI, PanelCardID.openAI, PanelCardID.gemini]),
+                       [.small, .small, .medium])
+        XCTAssertEqual(PanelCardID.openAI(OpenAIConfiguration.legacyID), PanelCardID.openAI)
+        XCTAssertEqual(PanelCardID.openAI("openrouter"), "openai:openrouter")
     }
 
     func testSmallCardsPairUpAndAMediumCardTakesItsOwnRow() {

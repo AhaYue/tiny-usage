@@ -103,7 +103,21 @@ struct AntigravityQuery: Sendable {
         return result.flatMap(Self.statusEmail)
     }
 
-    func currentEmail() async -> String? { await identity(home: nil) }
+    enum LoginStatus: Equatable {
+        case signedIn(String), signedOut
+        /// agy checks the login with Google, so a slow or missing network says nothing about it.
+        case unknown
+    }
+
+    /// The login of one account's private home, or of the shared CLI (nil).
+    func loginStatus(home: URL? = nil) async -> LoginStatus {
+        guard let result = await AntigravitySubprocess.runResult(executable: binary, arguments: ["login", "--status"],
+            environment: environment(home: home), timeout: .seconds(10), blockBrowserLaunchers: true, includeStderr: true)
+        else { return .unknown }
+        let lines = String(decoding: result.data, as: UTF8.self).split(whereSeparator: \.isNewline)
+        if result.code == 0, let email = lines.lazy.compactMap({ Self.statusEmail(Data($0.utf8)) }).first { return .signedIn(email) }
+        return lines.contains { $0.contains("not signed in") } ? .signedOut : .unknown
+    }
 
     /// `login --status` exits 1 and writes its reason to stderr when the profile can't be used.
     private func privateStatusError(home: URL) async -> String? {
@@ -196,6 +210,17 @@ struct AntigravityQuery: Sendable {
         }
     }
 
+    /// The private home is still signed in to exactly this account. Offline is a failed refresh, not a
+    /// reason to reconnect.
+    private func verify(_ account: AntigravityAccount) async throws {
+        guard Self.hasPrivateLogin(in: account.home) else { throw Failure.identity }
+        switch await loginStatus(home: account.home) {
+        case .signedIn(account.email): return
+        case .unknown: throw Failure.usage
+        case .signedIn, .signedOut: throw Failure.identity
+        }
+    }
+
     func read(_ account: AntigravityAccount) async throws -> ServiceStatus {
         // An agy update may have changed storage behavior since enrollment. Refuse a shared
         // fallback even when the currently signed-in user happens to match this card.
@@ -204,8 +229,7 @@ struct AntigravityQuery: Sendable {
         try manager.createDirectory(at: empty, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: empty) }
         try await verifyIsolation(emptyHome: empty)
-        guard Self.hasPrivateLogin(in: account.home),
-              await identity(home: account.home) == account.email else { throw Failure.identity }
+        try await verify(account)
         let log = account.home.appendingPathComponent("usage-\(UUID().uuidString).log")
         defer { try? FileManager.default.removeItem(at: log) }
         guard let output = await AntigravitySubprocess.run(executable: binary,
@@ -215,10 +239,10 @@ struct AntigravityQuery: Sendable {
         // Quota JSON has no e-mail. Require the *same process* to have authenticated exactly
         // this account, plus matching identity on both sides of the request.
         guard let logText = try? String(contentsOf: log, encoding: .utf8),
-              Set(AntigravityCLIUsage.logEmails(logText).map { $0.lowercased() }) == [account.email],
-              Self.hasPrivateLogin(in: account.home), await identity(home: account.home) == account.email,
-              !Task.isCancelled else { throw Failure.identity }
-        return LiveUsageDataSource().antigravityServiceStatus(from: reading.withAccount(account.info),
-                                                              name: account.name).withSourceID(account.id.uuidString)
+              Set(AntigravityCLIUsage.logEmails(logText).map { $0.lowercased() }) == [account.email] else { throw Failure.identity }
+        try await verify(account)
+        guard !Task.isCancelled else { throw Failure.identity }
+        let settled = AntigravityUsage.WindowMemory.shared.settle(reading.withAccount(account.info))
+        return LiveUsageDataSource().antigravityServiceStatus(from: settled, name: account.name).withSourceID(account.id.uuidString)
     }
 }

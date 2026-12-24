@@ -44,6 +44,7 @@ enum DemoData {
 @MainActor
 enum PreviewFixtures {
     static func settings(capture: ClaudeLocalCaptureState = .ready, didAuthorize: Bool = true,
+                         authorizationLapsed: Bool = false,
                          menuBarProviders: Set<MenuBarProvider> = MenuBarProvider.all,
                          colorMode: MenuBarColors.Mode = .standard) -> PopoverSettings {
         var colors = MenuBarColors()
@@ -55,7 +56,7 @@ enum PreviewFixtures {
             menuBarColors: { colors }, setMenuBarColors: { colors = $0 },
             menuBarProviders: { menuBarProviders }, setMenuBarProviders: { _ in },
             refreshMode: { 0 }, setRefreshMode: { _ in },
-            authorize: {}, didAuthorize: { didAuthorize }, refresh: {},
+            authorize: {}, didAuthorize: { didAuthorize }, authorizationLapsed: { authorizationLapsed }, refresh: {},
             antigravityEnabled: { true }, setAntigravityEnabled: { _ in },
             copyGeminiKey: { true },
             openDataFolder: {}, about: {}, quit: {})
@@ -133,24 +134,47 @@ enum PreviewFixtures {
     }
 
     /// Every card at once, for the widget grid: one Claude, two Codex, two Antigravity, OpenCode Go,
-    /// Command Code and both API keys.
+    /// Command Code and API keys (including multiple OpenAI APIs).
     static func allCards(now: Date = Date()) -> UsageStore {
         let codex = codexAccounts(now: now)
         let agy = agyAccounts(now: now)
-        let store = UsageStore(services: [DemoData.services(now: now)[0]] + codex.services + agy.services
-                                   .filter { $0.iconName == AntigravityConfiguration.iconName }
-                                   + [openCodeGo(now: now), commandCode(now: now)],
-                               accounts: agy.antigravityAccounts, currentAgyEmail: agy.currentAgyEmail,
-                               currentCodexID: "work", gemini: gemini(now: now),
-                               geminiBalance: .init(amount: "$42.50", notedAt: now.addingTimeInterval(-2 * 86_400)))
-        store.openAI = codex.openAI
-        return store
+        return UsageStore(services: [DemoData.services(now: now)[0]] + codex.services + agy.services
+                              .filter { $0.iconName == AntigravityConfiguration.iconName }
+                              + [openCodeGo(now: now), commandCode(now: now)],
+                          accounts: agy.antigravityAccounts, currentAgyEmail: agy.currentAgyEmail,
+                          currentCodexID: "work", gemini: gemini(now: now),
+                          geminiBalance: .init(amount: "$42.50", notedAt: now.addingTimeInterval(-2 * 86_400)),
+                          openAI: multipleOpenAI(now: now))
     }
 
     /// Every card of `allCards` as a small widget.
     static var allSmall: PanelArrangement {
-        let ids = allCards().services.map { PanelCardID.service($0.name) } + [PanelCardID.openAI, PanelCardID.gemini]
+        let cards = allCards()
+        let ids = cards.services.map { PanelCardID.service($0.name) }
+            + cards.openAI.map { PanelCardID.openAI($0.id) } + [PanelCardID.gemini]
         return PanelArrangement(sizes: Dictionary(ids.map { ($0, .small) }, uniquingKeysWith: { first, _ in first }))
+    }
+
+    static func multipleOpenAI(now: Date = Date()) -> [OpenAIStatus] {
+        [
+            OpenAIStatus(id: OpenAIConfiguration.legacyID, name: "", state: .working,
+                         host: "relay.example.com", keyHint: "sk-p••••a2b3", checkedAt: now,
+                         balances: [.amount(12.45, currency: "USD")],
+                         models: [.init(id: "gpt-4.1-mini"), .init(id: "gpt-5.4")],
+                         multiplier: .init(value: 0.08, source: .today)),
+            OpenAIStatus(id: "openrouter", name: "OpenRouter", state: .working,
+                         host: "openrouter.ai", keyHint: "sk-o••••9f12",
+                         checkedAt: now.addingTimeInterval(-300),
+                         balances: [.amount(34.80, currency: "USD")],
+                         models: [.init(id: "openai/gpt-5.4"), .init(id: "anthropic/claude-sonnet-4"),
+                                  .init(id: "google/gemini-2.5-pro")])
+        ]
+    }
+
+    static func openAIMultipleStore(now: Date = Date()) -> UsageStore {
+        UsageStore(services: DemoData.services(now: now), gemini: gemini(now: now),
+                   geminiBalance: .init(amount: "$42.50", notedAt: now.addingTimeInterval(-2 * 86_400)),
+                   openAI: multipleOpenAI(now: now))
     }
 
     static func codexAccounts(now: Date = Date()) -> UsageStore {
@@ -161,12 +185,8 @@ enum PreviewFixtures {
                                  sessionRemainingPercent: 65, weeklyRemainingPercent: 80, models: [],
                                  isAvailable: true, statusNote: "Demo data",
                                  account: AccountInfo(plan: "Team", email: "alex.work@example.org", id: "work"), observedAt: now)
-        let store = UsageStore(services: [main, work], currentCodexID: "work")
-        store.openAI = OpenAIStatus(state: .working, host: "relay.example.com", keyHint: "sk-p••••a2b3",
-                                    checkedAt: now, balances: [.amount(12.45, currency: "USD")],
-                                    models: [.init(id: "gpt-4.1-mini"), .init(id: "gpt-5.4")],
-                                    multiplier: .init(value: 0.08, source: .today))
-        return store
+        return UsageStore(services: [main, work], currentCodexID: "work",
+                          openAI: [multipleOpenAI(now: now)[0]])
     }
 
     static func openAICard(_ example: String, now: Date = Date()) -> some View {
@@ -254,6 +274,7 @@ enum PreviewFixtures {
 struct PanelPreview: View {
     let store: UsageStore
     var capture: ClaudeLocalCaptureState = .ready
+    var authorizationLapsed = false
     var hideEmail: Bool? = nil
     var arrangement: PanelArrangement? = nil
     var columns: PanelColumns? = nil
@@ -263,8 +284,8 @@ struct PanelPreview: View {
 
     var body: some View {
         PopoverView(store: store, onDismiss: {}, onContentHeightChange: { reportedHeight = $0 },
-                    onContentWidthChange: { width = $0 }, settings: PreviewFixtures.settings(capture: capture),
-                    appVersion: "1.4.6-personal", arrangementOverride: arrangement, columnsOverride: columns)
+                    onContentWidthChange: { width = $0 }, settings: PreviewFixtures.settings(capture: capture, authorizationLapsed: authorizationLapsed),
+                    appVersion: "1.4.7-personal", arrangementOverride: arrangement, columnsOverride: columns)
             .environment(\.hideAccountEmailOverride, hideEmail)
             .frame(width: width, height: height ?? min(PopoverMetrics.maxHeight, max(120, reportedHeight)))
     }
@@ -288,6 +309,12 @@ enum PreviewRenderer {
                     snapshot(PanelPreview(store: store, hideEmail: hideEmail, height: nil), dark: dark,
                              to: directory.appendingPathComponent("\(suffix)-\(dark ? "dark" : "light").png"), ownSize: true)
                 }
+            }
+        }
+        if wanted("authorization-lapsed") {
+            for dark in [true, false] {
+                snapshot(PanelPreview(store: store, authorizationLapsed: true, height: nil), dark: dark,
+                         to: directory.appendingPathComponent("authorization-lapsed-\(dark ? "dark" : "light").png"), ownSize: true)
             }
         }
         // The settings face (the back of the card).
@@ -388,6 +415,21 @@ enum PreviewRenderer {
             for dark in [true, false] {
                 snapshot(PreviewFixtures.openAICard(name, now: now), dark: dark,
                          to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
+        if wanted("openai-multiple") {
+            for dark in [true, false] {
+                snapshot(PanelPreview(store: PreviewFixtures.openAIMultipleStore(now: now), height: nil),
+                         dark: dark, to: directory.appendingPathComponent("openai-multiple-\(dark ? "dark" : "light").png"),
+                         ownSize: true)
+            }
+        }
+        if wanted("openai-settings") {
+            for dark in [true, false] {
+                snapshot(SettingsFace(settings: PreviewFixtures.settings(), language: .constant(AppLanguage.current),
+                                      openAIAPIs: PreviewFixtures.multipleOpenAI(now: now), onBack: {})
+                            .padding(.vertical, 4).background(PopoverBackdrop()),
+                         dark: dark, to: directory.appendingPathComponent("openai-settings-\(dark ? "dark" : "light").png"))
             }
         }
         let geminiExamples: [(String, GeminiKeyStatus.State)] = [

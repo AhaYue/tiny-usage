@@ -42,13 +42,24 @@ extension LiveUsageDataSource {
         }
         if desktop?.sameAccount == true { saveSnapshot(main) }
         if cli?.org != nil, !main.models.contains(where: { $0.groupLabel == ModelStatus.renewalCreditGroup }),
-           let cached = readClaudeUsageCache(maxAge: 24 * 3600) {
+           let cached = readClaudeUsageCacheRaw(), !claudeWeekRestarted(since: cached, now: main) {
+            // Kept until each pass lapses, however old the reading: hiding one that is about to run out
+            // costs the user the pass.
             let grants = claudeResetGrantRows(cached)
             if !grants.isEmpty {
                 main = main.withModels(main.models + grants).withStatusNote("Quota updated · reset credits from last capture")
             }
         }
         return [main.withAccount(cli)] + [separate].compactMap { $0 }
+    }
+
+    /// More is left of the week than when `cached` was read, though that week hasn't ended: a reset came
+    /// in between, most likely from one of the passes in it, so they no longer count.
+    func claudeWeekRestarted(since cached: [String: Any], now status: ServiceStatus) -> Bool {
+        let old = buildClaudeStatus(from: cached, note: "")
+        guard let was = old.weeklyRemainingPercent, let ends = old.weeklyResetAt, ends > Date(),
+              let left = status.weeklyRemainingPercent else { return false }
+        return left > was + 1   // a point of rounding between the two sources
     }
 
     /// Claude.app's last separate card, kept only while it names an organization other than the
@@ -159,7 +170,8 @@ extension LiveUsageDataSource {
                 }
                 // Back off on rate limiting so we stop pounding a 429ing endpoint.
                 let cooldown: TimeInterval? = http.statusCode == 429 ? (retryAfterSeconds(http) ?? 15 * 60) : ((http.statusCode == 401 || http.statusCode == 403) ? 1800 : nil)
-                return (await failure("claude http \(http.statusCode)", allowCLI: http.statusCode != 429)).withCooldownHint(cooldown)
+                return (await failure("claude http \(http.statusCode)", allowCLI: http.statusCode != 429))
+                    .withCooldownHint(cooldown, loginRejected: http.statusCode != 429)
             }
             guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   Self.claudeHasQuota(root) else {
@@ -206,7 +218,10 @@ extension LiveUsageDataSource {
                                            sessionResetAt: reading.session?.resetAt, weeklyResetAt: reading.weekly?.resetAt,
                                            sessionRemainingPercent: reading.session.map(remaining),
                                            weeklyRemainingPercent: reading.weekly.map(remaining),
-                                           models: [], isAvailable: true, statusNote: "Claude Code /usage", account: account,
+                                           models: reading.scoped.map {
+                                               ModelStatus(name: $0.model, remainingPercent: remaining($0.window),
+                                                           resetAt: $0.window.resetAt ?? reading.weekly?.resetAt)
+                                           }, isAvailable: true, statusNote: "Claude Code /usage", account: account,
                                            observedAt: reading.observedAt)
                 saveSnapshot(status)
                 return status
@@ -894,7 +909,7 @@ extension LiveUsageDataSource {
     /// The cached usage JSON regardless of age — used as a deep fallback that is trusted not by
     /// age but by each window's reset time (a weekly number from a 3-day-old cache is still right
     /// if that week hasn't reset yet).
-    private func readClaudeUsageCacheRaw() -> [String: Any]? {
+    func readClaudeUsageCacheRaw() -> [String: Any]? {
         guard let data = try? Data(contentsOf: claudeUsageCacheURL()),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return nil
@@ -912,7 +927,8 @@ extension LiveUsageDataSource {
             var payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             if payload["cedar_ember"] != nil {
                 payload["_ay_reset_observed_at"] = Date().timeIntervalSince1970
-            } else if let old = readClaudeUsageCacheRaw(), let grants = old["cedar_ember"] {
+            } else if let old = readClaudeUsageCacheRaw(), let grants = old["cedar_ember"],
+                      !claudeWeekRestarted(since: old, now: buildClaudeStatus(from: payload, note: "")) {
                 payload["cedar_ember"] = grants
                 payload["_ay_reset_observed_at"] = old["_ay_reset_observed_at"]
             }

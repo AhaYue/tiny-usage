@@ -10,7 +10,14 @@ actor ClaudeCLIUsage {
     struct Reading: Equatable, Sendable {
         let session: Window?
         let weekly: Window?
+        /// Weekly limits of a single model (Claude's Fable), in the order Claude Code lists them.
+        var scoped: [Scoped] = []
         let observedAt: Date
+
+        struct Scoped: Equatable, Sendable {
+            let model: String
+            let window: Window
+        }
 
         func isFresh(at date: Date) -> Bool {
             let age = date.timeIntervalSince(observedAt)
@@ -47,7 +54,7 @@ actor ClaudeCLIUsage {
     }
 
     private static let quotaLine = try! NSRegularExpression(
-        pattern: #"^Current (session|week(?: \(all models\))?):\s*([0-9]+(?:\.[0-9]+)?)% used(?:\s*·\s*resets\s+(.+))?$"#,
+        pattern: #"^Current (session|week)(?: \(([^)]+)\))?:\s*([0-9]+(?:\.[0-9]+)?)% used(?:\s*·\s*resets\s+(.+))?$"#,
         options: .caseInsensitive)
 
     static func parse(_ bytes: Data, now: Date) -> Reading? {
@@ -61,21 +68,57 @@ actor ClaudeCLIUsage {
                                                with: "", options: .regularExpression)
         var session: Window?
         var weekly: Window?
+        var scoped: [Reading.Scoped] = []
+        func add(_ window: Window, isSession: Bool, model: String?) {
+            guard window.resetAt.map({ now < $0 }) != false else { return }
+            if isSession { session = session ?? window }
+            else if let model {
+                if !scoped.contains(where: { $0.model == model }) { scoped.append(.init(model: model, window: window)) }
+            } else { weekly = weekly ?? window }
+        }
         for line in text.split(whereSeparator: \.isNewline) {
             let line = line.trimmingCharacters(in: .whitespaces) as NSString
             guard let match = quotaLine.firstMatch(in: line as String, range: NSRange(location: 0, length: line.length)),
-                  let used = Double(line.substring(with: match.range(at: 2))), (0 ... 100).contains(used) else { continue }
+                  let used = Double(line.substring(with: match.range(at: 3))), (0 ... 100).contains(used) else { continue }
             let isSession = line.substring(with: match.range(at: 1)).lowercased() == "session"
-            let resetRange = match.range(at: 3)
+            let scopeRange = match.range(at: 2), resetRange = match.range(at: 4)
             let span: TimeInterval = isSession ? 5 * 3600 : 7 * 86_400
             let reset = resetRange.location == NSNotFound ? nil
                 : resetTime(line.substring(with: resetRange), now: now, span: span)
-            guard reset.map({ now < $0 }) != false else { continue }
-            let window = Window(used: used, resetAt: reset)
-            if isSession { session = session ?? window } else { weekly = weekly ?? window }
+            add(Window(used: used, resetAt: reset), isSession: isSession,
+                model: scopeRange.location == NSNotFound ? nil : scopedModel(line.substring(with: scopeRange)))
+        }
+        // The rows as the server sent them, for what the text left out: some seats get no text at all.
+        for row in limitRows(json) {
+            guard let used = (row["percent"] as? NSNumber)?.doubleValue, (0 ... 100).contains(used) else { continue }
+            let window = Window(used: used, resetAt: (row["resets_at"] as? String).flatMap(LiveUsageDataSource().parseISO8601))
+            switch row["kind"] as? String {
+            case "session": add(window, isSession: true, model: nil)
+            case "weekly_all": add(window, isSession: false, model: nil)
+            case "weekly_scoped":
+                let model = (row["scope"] as? [String: Any])?["model"] as? [String: Any]
+                if let name = model?["display_name"] as? String, !name.isEmpty { add(window, isSession: false, model: name) }
+            default: break
+            }
         }
         guard session != nil || weekly != nil else { return nil }
-        return Reading(session: session, weekly: weekly, observedAt: now)
+        return Reading(session: session, weekly: weekly, scoped: scoped, observedAt: now)
+    }
+
+    /// "Sonnet only" is Sonnet's own week; "all models" is the account's, so no model.
+    private static func scopedModel(_ scope: String) -> String? {
+        let name = scope.trimmingCharacters(in: .whitespaces)
+        if name.lowercased() == "all models" { return nil }
+        return name.lowercased().hasSuffix(" only") ? String(name.dropLast(5)) : name
+    }
+
+    /// `usage_report.rate_limits.limits` of the verbose output.
+    private static func limitRows(_ json: Any?) -> [[String: Any]] {
+        for message in json as? [[String: Any]] ?? [] {
+            let limits = (message["usage_report"] as? [String: Any])?["rate_limits"] as? [String: Any]
+            if let rows = limits?["limits"] as? [[String: Any]] { return rows }
+        }
+        return []
     }
 
     private static func resetTime(_ value: String, now: Date, span: TimeInterval) -> Date? {
@@ -138,7 +181,9 @@ actor ClaudeCLIUsage {
         let conflicting = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "CLAUDE_CODE_OAUTH_TOKEN",
                            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
                            "CLAUDE_CODE_USE_MANAGED_SETTINGS", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-                           "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"]
+                           "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS",
+                           // With this set `/usage` skips its request and repeats an earlier reading.
+                           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]
         var childEnvironment = environment.filter { !conflicting.contains($0.key) }
         childEnvironment["HOME"] = home.path
         childEnvironment["PATH"] = searchPaths.joined(separator: ":")
@@ -152,7 +197,7 @@ actor ClaudeCLIUsage {
     }
 
     static func run(executable: String, arguments: [String], environment: [String: String],
-                    timeout: Duration = .seconds(5)) async -> Data? {
+                    timeout: Duration = .seconds(15)) async -> Data? {
         guard !Task.isCancelled else { return nil }
         let manager = FileManager.default
         let temporary = manager.temporaryDirectory.appendingPathComponent("tiny-usage-claude-\(UUID().uuidString)")

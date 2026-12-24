@@ -20,6 +20,7 @@ final class AntigravityAccountTests: XCTestCase {
         if [ "$1" = "--version" ]; then echo 1.5.30; exit; fi
         if [ "$HOME" = "$root" ]; then
           [ "$*" = "login --status" ] || { touch "$root/unsafe"; exit 2; }
+          [ ! -f "$root/offline" ] || { echo 'Error: could not verify saved credentials: Post "https://oauth2.googleapis.com/token": EOF' >&2; exit 1; }
           [ -f "$root/shared" ] || { echo "Error: not signed in" >&2; exit 1; }
           echo "Signed in as $(cat "$root/shared") (Google OAuth)."
           exit
@@ -49,6 +50,7 @@ final class AntigravityAccountTests: XCTestCase {
             exit 0
           fi
           [ -f "$HOME/email" ] || { echo "Error: not signed in" >&2; exit 1; }
+          [ ! -f "$root/offline" ] || { echo 'Error: could not verify saved credentials: Post "https://oauth2.googleapis.com/token": EOF' >&2; exit 1; }
           echo "Signed in as $(cat "$HOME/email") (Google OAuth)."
           exit
         fi
@@ -74,7 +76,7 @@ final class AntigravityAccountTests: XCTestCase {
 
     override func tearDownWithError() throws {
         guard ProcessInfo.processInfo.environment["TINY_USAGE_TEST_HOME"]?.isEmpty == false else { return }
-        for file in ["fake-agy", "shared", "next", "requests", "leak", "unsafe", "started", "wrong-folder"] {
+        for file in ["fake-agy", "shared", "next", "requests", "leak", "unsafe", "started", "wrong-folder", "offline"] {
             try? FileManager.default.removeItem(at: home.appendingPathComponent(file))
         }
         for slot in 1...2 {
@@ -90,8 +92,8 @@ final class AntigravityAccountTests: XCTestCase {
     func testAddingAccountDoesNotRequireSharedLogin() async throws {
         try FileManager.default.removeItem(at: home.appendingPathComponent("shared"))
         let a = try await query.connect()
-        let current = await query.currentEmail()
-        XCTAssertNil(current)
+        let current = await query.loginStatus()
+        XCTAssertEqual(current, .signedOut)
         XCTAssertEqual(a.email, "a@example.com")
         XCTAssertEqual(a.plan, "Pro")
         XCTAssertEqual(AntigravityAccount.load().first?.plan, "Pro")
@@ -132,21 +134,21 @@ final class AntigravityAccountTests: XCTestCase {
         XCTAssertNotEqual(a.home, b.home)
         XCTAssertEqual(AntigravityAccount.load(), [a, b])
         XCTAssertEqual(a.email, "a@example.com")
-        let current = await query.currentEmail()
-        XCTAssertEqual(current, a.email)
+        let current = await query.loginStatus()
+        XCTAssertEqual(current, .signedIn(a.email))
 
         let onlyB = try await query.read(b)
         XCTAssertEqual(onlyB.sessionRemainingPercent, 93)
         XCTAssertEqual(try String(contentsOf: home.appendingPathComponent("requests"), encoding: .utf8), "b@example.com\n")
-        let unchanged = await query.currentEmail()
-        XCTAssertEqual(unchanged, a.email)
+        let unchanged = await query.loginStatus()
+        XCTAssertEqual(unchanged, .signedIn(a.email))
 
         async let first = query.read(a)
         async let second = query.read(b)
         try write("b@example.com", to: "shared")
         let (cardA, cardB) = try await (first, second)
-        let active = await query.currentEmail()
-        XCTAssertEqual(active, b.email)
+        let active = await query.loginStatus()
+        XCTAssertEqual(active, .signedIn(b.email))
         XCTAssertTrue(a.matches(cardA))
         XCTAssertTrue(b.matches(cardB))
         XCTAssertEqual(cardA.sessionRemainingPercent, 17)
@@ -261,6 +263,28 @@ final class AntigravityAccountTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: requests), before)
         XCTAssertTrue(a.cachedStatus().isStale)
         XCTAssertEqual(a.cachedStatus().sessionRemainingPercent, 17)
+    }
+
+    @MainActor
+    func testOfflineIsNeitherSignedOutNorUnverified() async throws {
+        let cli = query
+        let a = try await cli.connect()
+        let store = UsageStore(services: [a.cachedStatus()], accounts: [a], currentAgyEmail: a.email, agyQuery: { cli })
+        try write("yes", to: "offline")
+        let offline = await cli.loginStatus()
+        XCTAssertEqual(offline, .unknown)
+        do { _ = try await cli.read(a); XCTFail("Read without a verified login") }
+        catch { XCTAssertEqual(error as? AntigravityQuery.Failure, .usage) }
+        store.checkCurrentAgy(due: [a.name])
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(store.currentAgyEmail, a.email)
+        XCTAssertEqual(store.menuBarServices.map(\.name), [a.name])
+        // Really signed out: then it goes.
+        try FileManager.default.removeItem(at: home.appendingPathComponent("offline"))
+        try FileManager.default.removeItem(at: home.appendingPathComponent("shared"))
+        store.checkCurrentAgy()
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(store.currentAgyEmail)
     }
 
     func testReusingSlotNeverInheritsAnotherLoginOrItsSnapshot() async throws {

@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 /// Every ChatGPT login Tiny Usage has seen, each kept as a Codex-style home of its own under the
@@ -103,15 +104,68 @@ enum CodexAccountVault {
         }
     }
 
+    /// Saved logins about to lapse that no Codex home uses.
+    private static func due(excluding owned: Set<String>, now: Date) -> [Login] {
+        stored().filter { login in
+            guard !owned.contains(login.accountID), let refresh = login.refreshToken, !refresh.isEmpty,
+                  login.auth[refusedKey] as? String != refresh else { return false }
+            return (login.expiresAt ?? .distantPast).timeIntervalSince(now) < renewWindow
+        }
+    }
+
+    /// Renews what is due without holding up a refresh for long. The renewal runs in a task of its own
+    /// and is never cancelled: OpenAI spends a refresh token as it answers, so an answer nobody waits
+    /// for loses the login. `owned` is asked again before each request, as CC Switch may just have put
+    /// that account into ~/.codex.
+    static func renewIfDue(excluding owned: @escaping @Sendable () -> Set<String>,
+                           transport: @escaping Transport = { try await URLSession.shared.data(for: $0) }) async {
+        guard !due(excluding: owned(), now: Date()).isEmpty else { return }
+        await renewals.start {
+            await renew(excluding: owned(), transport: transport)
+            return due(excluding: owned(), now: Date()).isEmpty
+        }
+        _ = await withTimeout(seconds: 12) {
+            while await renewals.isRunning, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+        }
+    }
+
+    /// One renewal at a time, and five minutes' rest after one that didn't go through.
+    private actor Renewals {
+        private var running: Task<Void, Never>?
+        private var notBefore = Date.distantPast
+        var isRunning: Bool { running != nil }
+
+        func start(_ work: @escaping @Sendable () async -> Bool) {
+            guard running == nil, Date() >= notBefore else { return }
+            running = Task.detached { await self.finish(settled: await work()) }
+        }
+        private func finish(settled: Bool) {
+            notBefore = settled ? .distantPast : Date().addingTimeInterval(300)
+            running = nil
+        }
+    }
+    private static let renewals = Renewals()
+
+    /// Held while renewing, so a second Tiny Usage (a local build beside the installed one) doesn't
+    /// spend the same refresh token. nil when another process has it.
+    private static func lockRenewals() -> Int32? {
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // O_CLOEXEC: a CLI started meanwhile must not inherit the lock.
+        let file = open(root.appendingPathComponent(".renewing").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard file >= 0 else { return nil }
+        guard flock(file, LOCK_EX | LOCK_NB) == 0 else { close(file); return nil }
+        return file
+    }
+
     /// Renews saved logins that are about to lapse and that no Codex home uses.
     @discardableResult
-    static func renew(excluding owned: Set<String>, now: Date = Date(),
+    static func renew(excluding owned: @autoclosure @Sendable () -> Set<String>, now: Date = Date(),
                       transport: Transport = { try await URLSession.shared.data(for: $0) }) async -> Int {
+        guard let lock = lockRenewals() else { return 0 }
+        defer { close(lock) }
         var renewed = 0
-        for login in stored() where !owned.contains(login.accountID) {
-            guard let refresh = login.refreshToken, !refresh.isEmpty,
-                  login.auth[refusedKey] as? String != refresh,
-                  (login.expiresAt ?? .distantPast).timeIntervalSince(now) < renewWindow else { continue }
+        for login in due(excluding: owned(), now: now) where !owned().contains(login.accountID) {
+            guard let refresh = login.refreshToken else { continue }
             var auth = login.auth
             switch await requestTokens(refresh: refresh, transport: transport) {
             case let .renewed(fresh):
@@ -123,7 +177,12 @@ enum CodexAccountVault {
                 auth["tokens"] = tokens
                 auth["last_refresh"] = stamp
                 auth[refusedKey] = nil
-                save(auth, for: login.accountID)
+                // A sign-in saved while this one was being renewed is kept if it lasts longer.
+                if stored().first(where: { $0.accountID == login.accountID })?.refreshToken == refresh {
+                    save(auth, for: login.accountID)
+                } else {
+                    sync([auth])
+                }
                 writeBack(oldRefresh: refresh, tokens: fresh, lastRefresh: stamp)
                 renewed += 1
             case .refused:
@@ -144,7 +203,7 @@ enum CodexAccountVault {
 
     private static func requestTokens(refresh: String, transport: Transport) async -> Renewal {
         var request = URLRequest(url: URL(string: "https://auth.openai.com/oauth/token")!,
-                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.httpMethod = "POST"
         request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -155,8 +214,7 @@ enum CodexAccountVault {
         guard let (data, response) = try? await transport(request),
               let http = response as? HTTPURLResponse else { return .unavailable }
         guard (200...299).contains(http.statusCode) else {
-            // 400/401: the token is spent or revoked. Anything else may pass.
-            return [400, 401].contains(http.statusCode) ? .refused : .unavailable
+            return isRefusal(status: http.statusCode, body: data) ? .refused : .unavailable
         }
         guard let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let access = body["access_token"] as? String, !access.isEmpty else { return .unavailable }
@@ -165,6 +223,16 @@ enum CodexAccountVault {
             if let value = body[key] as? String, !value.isEmpty { fresh[key] = value }
         }
         return .renewed(fresh)
+    }
+
+    /// Whether the token is spent or revoked for good, by Codex's own rule. Anything else may pass: a
+    /// proxy's 401 page or another 400 says nothing about the login.
+    static func isRefusal(status: Int, body: Data) -> Bool {
+        let root = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        let code = (root?["error"] as? String ?? (root?["error"] as? [String: Any])?["code"] as? String
+            ?? root?["code"] as? String ?? "").lowercased()
+        if ["refresh_token_expired", "refresh_token_reused", "refresh_token_invalidated"].contains(code) { return true }
+        return status == 400 && code == "invalid_grant" || status == 401 && !code.isEmpty
     }
 
     /// Updates CC Switch's copy of the renewed login — matched by the refresh token just spent, so a

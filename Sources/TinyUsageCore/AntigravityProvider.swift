@@ -6,6 +6,12 @@ enum AntigravityConfiguration {
     static let iconName = "antigravity"
     static let extraLimitGroup = "antigravity.additional-limit"
     static let enabledDefaultsKey = "tinyusage.antigravity.enabled"
+    /// Background checks never come closer than this, whatever the refresh setting. One reading is about
+    /// a dozen calls to Google, and there are reports of accounts suspended over third-party tools.
+    static let minimumInterval: TimeInterval = 600
+
+    /// The single card, or one of the two separate accounts ("Antigravity 1").
+    static func owns(_ service: String) -> Bool { service == name || service.hasPrefix(name + " ") }
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var revision = 0
@@ -96,6 +102,40 @@ enum AntigravityUsage {
         func withAccount(_ account: AccountInfo?) -> Reading {
             guard let account else { return self }
             return Reading(primary: primary, extras: extras, account: account, sourceNote: sourceNote, observedAt: observedAt)
+        }
+    }
+
+    /// Google's quota servers disagree for days after a reset: one answers with the new window, the next
+    /// with the one it replaced, and the card jumps between them. A window never begins before one already
+    /// read that is still running, so such an answer is an old server's and the later window stands. Only
+    /// for two hours after it was last seen: past that the earlier window is what every server says.
+    final class WindowMemory: @unchecked Sendable {
+        static let shared = WindowMemory()
+        private static let hold: TimeInterval = 2 * 3600
+        /// The same window's reset moves a little between answers.
+        private static let slack: TimeInterval = 600
+        private let lock = NSLock()
+        private var latest: [String: (window: Window, seenAt: Date)] = [:]
+
+        func settle(_ reading: Reading) -> Reading {
+            lock.withLock {
+                func settle(_ window: Window?, _ key: String) -> Window? {
+                    guard let window else { return nil }
+                    let now = reading.observedAt
+                    if let reset = window.resetAt, reset > now, let last = latest[key], let lastReset = last.window.resetAt,
+                       lastReset > now, reset < lastReset.addingTimeInterval(-Self.slack),
+                       now.timeIntervalSince(last.seenAt) <= Self.hold { return last.window }
+                    latest[key] = (window, now)
+                    return window
+                }
+                func settle(_ group: Group) -> Group {
+                    let key = "\(reading.account?.email ?? "")|\(group.name)|"
+                    return Group(name: group.name, session: settle(group.session, key + "session"),
+                                 weekly: settle(group.weekly, key + "weekly"))
+                }
+                return Reading(primary: settle(reading.primary), extras: reading.extras.map(settle),
+                               account: reading.account, sourceNote: reading.sourceNote, observedAt: reading.observedAt)
+            }
         }
     }
 
@@ -428,7 +468,7 @@ enum AntigravityLocalRPC {
     }
 }
 
-// MARK: - agy CLI (`agy -p /usage --output-format json`)
+// MARK: - agy CLI (`agy usage --json`, or `agy -p /usage --output-format json` before 1.5.22)
 
 actor AntigravityCLIUsage {
     struct Version: Comparable, Equatable, Sendable {
@@ -454,6 +494,9 @@ actor AntigravityCLIUsage {
 
     static let shared = AntigravityCLIUsage()
     static let minimumPrintUsageVersion = Version(major: 1, minor: 1, patch: 11)
+    /// The first agy with `agy usage`, made for scripts to read the quota. Preferred to print mode, which
+    /// Google can tell from agy used by hand.
+    static let usageCommandVersion = Version(major: 1, minor: 5, patch: 22)
 
     private var cachedReading: AntigravityUsage.Reading?
     private var lastAttemptedAt: Date?
@@ -461,12 +504,12 @@ actor AntigravityCLIUsage {
 
     private let locateBinary: @Sendable () -> String?
     private let runVersion: @Sendable (String, URL) async -> Data?
-    private let runUsageWithLog: @Sendable (String, URL) async -> UsageReportResult?
+    private let runUsageWithLog: @Sendable (String, URL, Version) async -> UsageReportResult?
 
     init(
         locateBinary: @escaping @Sendable () -> String? = { AntigravityCLIUsage.locateExecutable() },
         runVersion: @escaping @Sendable (String, URL) async -> Data? = AntigravityCLIUsage.readVersion,
-        runUsageWithLog: @escaping @Sendable (String, URL) async -> UsageReportResult? = AntigravityCLIUsage.readUsageReportWithLog
+        runUsageWithLog: @escaping @Sendable (String, URL, Version) async -> UsageReportResult? = AntigravityCLIUsage.readUsageReportWithLog
     ) {
         self.locateBinary = locateBinary
         self.runVersion = runVersion
@@ -481,7 +524,7 @@ actor AntigravityCLIUsage {
         self.init(
             locateBinary: locateBinary,
             runVersion: runVersion,
-            runUsageWithLog: { binary, home in
+            runUsageWithLog: { binary, home, _ in
                 await runUsage(binary, home).map { UsageReportResult(stdout: $0, log: nil) }
             }
         )
@@ -496,8 +539,9 @@ actor AntigravityCLIUsage {
 
         lastAttemptedAt = now
         guard let binary = locateBinary() else { return nil }
-        guard await supportsPrintUsage(binary: binary, home: home), !Task.isCancelled else { return nil }
-        guard let result = await runUsageWithLog(binary, home), !Task.isCancelled,
+        guard let version = await version(of: binary, home: home), version >= Self.minimumPrintUsageVersion,
+              !Task.isCancelled else { return nil }
+        guard let result = await runUsageWithLog(binary, home, version), !Task.isCancelled,
               var reading = Self.parseCLIReport(result.stdout, now: Date()) else { return nil }
         if let email = result.log.flatMap(Self.parseLogEmail) {
             reading = reading.withAccount(AccountInfo(plan: nil, email: email, id: email))
@@ -511,17 +555,19 @@ actor AntigravityCLIUsage {
         lastAttemptedAt = nil
     }
 
-    private func supportsPrintUsage(binary: String, home: URL) async -> Bool {
+    private func version(of binary: String, home: URL) async -> Version? {
         let identity = Self.binaryIdentity(at: binary)
-        if let identity, let cachedVersion, cachedVersion.identity == identity {
-            return cachedVersion.version >= Self.minimumPrintUsageVersion
-        }
+        if let identity, let cachedVersion, cachedVersion.identity == identity { return cachedVersion.version }
         guard let bytes = await runVersion(binary, home),
-              let version = Self.parseVersion(String(decoding: bytes, as: UTF8.self)) else { return false }
+              let version = Self.parseVersion(String(decoding: bytes, as: UTF8.self)) else { return nil }
         if let identity {
             cachedVersion = (identity, version)
         }
-        return version >= Self.minimumPrintUsageVersion
+        return version
+    }
+
+    static func usageArguments(for version: Version) -> [String] {
+        version >= usageCommandVersion ? ["usage", "--json"] : ["-p", "/usage", "--output-format", "json"]
     }
 
     private static func binaryIdentity(at path: String) -> BinaryIdentity? {
@@ -656,8 +702,9 @@ actor AntigravityCLIUsage {
         }
     }
 
-    static func readUsageReportWithLog(executable: String, home: URL) async -> UsageReportResult? {
+    static func readUsageReportWithLog(executable: String, home: URL, version: Version) async -> UsageReportResult? {
         let env = baseEnvironment(home: home)
+        let arguments = usageArguments(for: version)
         let manager = FileManager.default
         let logDirectory = manager.temporaryDirectory.appendingPathComponent("tiny-usage-agy-log-\(UUID().uuidString)")
         let logFile = logDirectory.appendingPathComponent("cli.log")
@@ -671,7 +718,7 @@ actor AntigravityCLIUsage {
         if canUseLogFile {
             let stdout = await AntigravitySubprocess.run(
                 executable: executable,
-                arguments: ["-p", "/usage", "--output-format", "json", "--log-file", logFile.path],
+                arguments: ["--log-file", logFile.path] + arguments,
                 environment: env,
                 timeout: .seconds(25),
                 blockBrowserLaunchers: true
@@ -686,19 +733,9 @@ actor AntigravityCLIUsage {
             }
         }
 
-        guard let stdout = await readUsageReport(executable: executable, home: home) else { return nil }
-        return UsageReportResult(stdout: stdout, log: nil)
-    }
-
-    static func readUsageReport(executable: String, home: URL) async -> Data? {
-        let env = baseEnvironment(home: home)
-        return await AntigravitySubprocess.run(
-            executable: executable,
-            arguments: ["-p", "/usage", "--output-format", "json"],
-            environment: env,
-            timeout: .seconds(25),
-            blockBrowserLaunchers: true
-        )
+        let stdout = await AntigravitySubprocess.run(executable: executable, arguments: arguments, environment: env,
+                                                     timeout: .seconds(25), blockBrowserLaunchers: true)
+        return stdout.map { UsageReportResult(stdout: $0, log: nil) }
     }
 
     private static func baseEnvironment(home: URL) -> [String: String] {
@@ -847,7 +884,7 @@ extension LiveUsageDataSource {
         let revision = AntigravityConfiguration.currentRevision
 
         // Prefer the running Antigravity.app local language server (millisecond response, plus
-        // plan/email); fall back to `agy -p /usage --output-format json` when the app is closed.
+        // plan/email); fall back to the agy CLI when the app is closed.
         let reading: AntigravityUsage.Reading?
         if let local = await AntigravityLocalRPC.fetch() {
             reading = local
@@ -862,7 +899,7 @@ extension LiveUsageDataSource {
             let previousAccount = loadSnapshot(for: AntigravityConfiguration.name,
                                                iconName: AntigravityConfiguration.iconName)?.account
             let mergedAccount = Self.mergeAntigravityAccount(current: reading.account, previous: previousAccount)
-            let status = antigravityServiceStatus(from: reading.withAccount(mergedAccount))
+            let status = antigravityServiceStatus(from: AntigravityUsage.WindowMemory.shared.settle(reading.withAccount(mergedAccount)))
             saveSnapshot(status)
             return status
         }

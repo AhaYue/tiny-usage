@@ -22,10 +22,10 @@ extension LiveUsageDataSource {
         if let apiStatus, apiStatus.isAvailable && !apiStatus.isStale {
             let status = apiStatus.withAccount(currentLogin?.account).withSourceID(codexSourceID(directory))
             saveSnapshot(status)
-            return status
+            return status.withCooldownHint(0)   // live success → clear any cooldown
         }
         return codexLocalOrSnapshot(name: name, directory: directory, login: currentLogin)
-            .withCooldownHint(apiStatus?.cooldownHint)
+            .withCooldownHint(apiStatus?.cooldownHint, loginRejected: apiStatus?.loginRejected ?? false)
     }
 
     func codexLocalOrSnapshot(name: String = "Codex", home: URL? = nil) -> ServiceStatus {
@@ -173,7 +173,9 @@ extension LiveUsageDataSource {
                   let record = try? JSONDecoder().decode(CodexSessionRecord.self, from: data),
                   record.type == "event_msg",
                   record.payload?.type == "token_count",
-                  let rl = record.payload?.rate_limits else { continue }
+                  let rl = record.payload?.rate_limits,
+                  // Some turns report limits without any window; the numbers are in an earlier record.
+                  rl.primary != nil || rl.secondary != nil else { continue }
             observedAt = record.timestamp.flatMap(parseISO8601)
 
             // Classify each window by its real length, not its slot (see codexStatus): a window of
@@ -241,7 +243,8 @@ extension LiveUsageDataSource {
             let (data, response) = try await URLSession.shared.data(for: req)
             if let http = response as? HTTPURLResponse, [401, 403, 429].contains(http.statusCode) {
                 let delay = http.statusCode == 429 ? (AdaptiveUsageSchedule.retryAfter(http.value(forHTTPHeaderField: "Retry-After")) ?? 900) : 1800
-                return unavailableService(name: name, iconName: "codex", models: []).withCooldownHint(delay)
+                return unavailableService(name: name, iconName: "codex", models: [])
+                    .withCooldownHint(delay, loginRejected: http.statusCode != 429)
             }
             guard (response as? HTTPURLResponse).map({ 200 ... 299 ~= $0.statusCode }) == true,
                   let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],

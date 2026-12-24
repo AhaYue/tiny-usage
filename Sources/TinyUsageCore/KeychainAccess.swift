@@ -1,6 +1,34 @@
 import Foundation
 import Security
 
+/// Whether a grant for Claude.app's login used to work and no longer does. macOS ties "Always Allow" to
+/// the app's signature, and an ad-hoc build has a new one every time, so each update silently ends the
+/// grant. Without this the reset passes just disappeared: the card asks for authorization only once.
+enum ClaudeAuthorization {
+    private static let workedKey = "tinyusage.claudeGrantWorked"
+    private static let lapsedKey = "tinyusage.claudeGrantLapsed"
+
+    static func hasLapsed(in defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: lapsedKey) }
+
+    /// Called with the outcome of every read. `hadReading`: the usage cache holds an answer only this
+    /// grant could have fetched, which stands in for the record on installs older than it.
+    static func note(_ status: OSStatus, hadReading: () -> Bool, in defaults: UserDefaults = .standard) {
+        guard KeychainAccess.newUserSessionID == nil else { return }
+        switch status {
+        case errSecSuccess:
+            if !defaults.bool(forKey: workedKey) { defaults.set(true, forKey: workedKey) }
+            if hasLapsed(in: defaults) { defaults.set(false, forKey: lapsedKey) }
+        case errSecItemNotFound:
+            // Claude.app is gone: there is nothing to authorize.
+            if hasLapsed(in: defaults) { defaults.set(false, forKey: lapsedKey) }
+        default:
+            if !hasLapsed(in: defaults), defaults.bool(forKey: workedKey) || hadReading() {
+                defaults.set(true, forKey: lapsedKey)
+            }
+        }
+    }
+}
+
 /// Login-keychain ACL dialogs are not governed by LAContext alone. Suppress legacy
 /// keychain UI as well, including reads and writes of our own items after a rebuild.
 /// The switch is process-wide, so every keychain operation shares this lock; explicit

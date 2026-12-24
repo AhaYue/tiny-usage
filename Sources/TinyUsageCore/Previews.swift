@@ -13,6 +13,7 @@ import SwiftUI
 #Preview("面板 · 单列") {
     PanelPreview(store: PreviewFixtures.allCards(), arrangement: PanelArrangement(), columns: .one, height: nil)
 }
+#Preview("面板 · 授权已失效") { PanelPreview(store: PreviewFixtures.store(), authorizationLapsed: true) }
 #Preview("面板 · 隐藏邮箱") { PreviewFixtures.panel(PreviewFixtures.store(), hideEmail: true) }
 #Preview("面板 · 浅色") { PreviewFixtures.panel(PreviewFixtures.store(), hideEmail: false).preferredColorScheme(.light) }
 #Preview("面板 · 首次使用") {
@@ -70,6 +71,15 @@ import SwiftUI
 }
 #Preview("Codex · 当前账号") { PreviewFixtures.panel(PreviewFixtures.codexAccounts(), hideEmail: false) }
 #Preview("Codex · 隐藏邮箱与 API 地址") { PreviewFixtures.panel(PreviewFixtures.codexAccounts(), hideEmail: true) }
+#Preview("OpenAI API · 多个 API") {
+    PanelPreview(store: PreviewFixtures.openAIMultipleStore(), height: nil)
+}
+#Preview("设置 · 多个 OpenAI API") {
+    ScrollView {
+        SettingsFace(settings: PreviewFixtures.settings(), language: .constant(AppLanguage.current),
+                     openAIAPIs: PreviewFixtures.multipleOpenAI(), onBack: {})
+    }.frame(width: PopoverMetrics.width, height: 620).background(PopoverBackdrop())
+}
 #Preview("OpenAI API · 中转站倍率") { PreviewFixtures.openAICard("openai-multiplier") }
 #Preview("OpenAI API · 官方模型") { PreviewFixtures.openAICard("openai-official") }
 #Preview("OpenAI API · 密钥额度") { PreviewFixtures.openAICard("openai-quota") }

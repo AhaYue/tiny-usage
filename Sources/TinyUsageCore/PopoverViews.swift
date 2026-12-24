@@ -61,7 +61,7 @@ struct PopoverView: View {
                         .allowsHitTesting(!showingSettings)
                     ScrollView(showsIndicators: false) {
                         SettingsFace(settings: settings, language: $language, accounts: store.orderedAntigravityAccounts,
-                                     connecting: store.connectingAgy, onBack: { flip() })
+                                     openAIAPIs: store.openAI, connecting: store.connectingAgy, onBack: { flip() })
                             .measuringHeight { settingsHeight = $0; reportHeight() }
                     }
                     .opacity(showingSettings ? 1 : 0)
@@ -105,9 +105,12 @@ struct PopoverView: View {
     }
 
     /// A live Claude card without reset passes offers the one thing authorizing adds, until the
-    /// user has authorized once (after that the Settings row is the way back).
+    /// user has authorized once (after that the Settings row is the way back). A grant that stopped
+    /// working is asked for again, passes or not: the ones shown are from before.
     private func resetHint(for service: ServiceStatus) -> (() -> Void)? {
-        guard service.name == "Claude", !settings.didAuthorize(),
+        guard service.name == "Claude" else { return nil }
+        if settings.authorizationLapsed() { return settings.authorize }
+        guard !settings.didAuthorize(),
               !service.models.contains(where: { $0.groupLabel == ModelStatus.renewalCreditGroup }) else { return nil }
         return settings.authorize
     }
@@ -203,7 +206,9 @@ struct PopoverView: View {
             VStack(spacing: Self.cardSpacing) {
                 if !accounts.isEmpty { grid(accounts, sizes: sizes, now: now) }
                 if !apis.isEmpty {
-                    if !accounts.isEmpty { APISectionDivider() }
+                    if !accounts.isEmpty {
+                        APISectionDivider(onAdd: { settings.configureOpenAI(nil) })
+                    }
                     grid(apis, sizes: sizes, now: now)
                 }
             }
@@ -225,7 +230,7 @@ struct PopoverView: View {
     private var cardItems: [PanelCard] {
         let visible = store.services.filter { ($0.isAvailable || $0.isStale) && Self.supported($0) }
         var items = store.sortedForDisplay(visible + Self.needsSetup(store.services)).map(PanelCard.service)
-        if store.openAI != nil { items.append(.openAI) }
+        items += store.openAI.map(PanelCard.openAI)
         if store.gemini != nil { items.append(.gemini) }
         return items
     }
@@ -248,7 +253,7 @@ struct PopoverView: View {
         case let .service(service):
             return !(service.isAvailable || service.isStale) || claudeHelp(for: service) != nil
                 || ServiceCard.needsConfiguration(service)
-        case .openAI: return keyToChange.contains(store.openAI?.state)
+        case let .openAI(status): return keyToChange.contains(status.state)
         case .gemini: return keyToChange.contains(store.gemini?.state)
         }
     }
@@ -309,6 +314,9 @@ struct PopoverView: View {
         if let configure = apiSettings(item) {
             Divider()
             Button(L("API settings"), action: configure)
+            if case .openAI = item {
+                Button(L("Add OpenAI API")) { settings.configureOpenAI(nil) }
+            }
         }
         Divider()
         Button(L("Reset Layout")) { savedArrangement = PanelArrangement() }
@@ -326,7 +334,7 @@ struct PopoverView: View {
 
     private func apiSettings(_ item: PanelCard) -> (() -> Void)? {
         switch item {
-        case .openAI: settings.configureOpenAI
+        case let .openAI(status): { settings.configureOpenAI(status.id) }
         case .gemini: settings.configureGemini
         case .service: nil
         }
@@ -341,6 +349,7 @@ struct PopoverView: View {
             if service.isAvailable || service.isStale {
                 ServiceCard(service: service, now: now, recovery: recovery,
                             onAuthorize: recovery == nil ? resetHint(for: service) : nil,
+                            authorizationLapsed: settings.authorizationLapsed(),
                             onConfigureOpenCode: service.name == OpenCodeGoConfiguration.name ? settings.configureOpenCodeGo
                                 : service.name == CommandCodeConfiguration.name ? settings.configureCommandCode : nil,
                             currentCodex: currentCodex,
@@ -353,11 +362,11 @@ struct PopoverView: View {
                 SetupCard(service: service, settings: settings, recovery: recovery,
                           refreshing: store.isRefreshing, currentCodex: currentCodex)
             }
-        case .openAI:
-            if let status = store.openAI {
-                OpenAIKeyCard(status: status, checking: store.openAITask != nil, now: now,
-                              copyKey: settings.copyOpenAIKey, configure: settings.configureOpenAI)
-            }
+        case let .openAI(status):
+            OpenAIKeyCard(status: status, checking: store.checkingOpenAI.contains(status.id), now: now,
+                          copyKey: { settings.copyOpenAIKey(status.id) },
+                          configure: { settings.configureOpenAI(status.id) },
+                          refresh: { store.checkOpenAI(id: status.id, force: true) })
         case .gemini:
             if let gemini = store.gemini {
                 GeminiKeyCard(status: gemini, balance: store.geminiBalance, checking: store.checkingGemini, now: now,
@@ -446,7 +455,11 @@ struct PopoverSettings {
     /// The one action that may show the macOS keychain dialog, after its own confirmation.
     var authorize: () -> Void
     var didAuthorize: () -> Bool
+    /// The grant used to work and no longer does (see `ClaudeAuthorization`).
+    var authorizationLapsed: () -> Bool = { false }
     var refresh: () -> Void
+    var passReminder: () -> Bool = { false }
+    var setPassReminder: (Bool) -> Void = { _ in }
     var antigravityEnabled: () -> Bool = { false }
     var setAntigravityEnabled: (Bool) -> Void = { _ in }
     var connectAgy: () -> Void = {}
@@ -455,8 +468,9 @@ struct PopoverSettings {
     var configureCommandCode: () -> Void = {}
     var configureGemini: () -> Void = {}
     var copyGeminiKey: () -> Bool = { false }
-    var configureOpenAI: () -> Void = {}
-    var copyOpenAIKey: () -> Bool = { false }
+    /// `nil` adds a new OpenAI-compatible API; an id edits or removes that entry.
+    var configureOpenAI: (String?) -> Void = { _ in }
+    var copyOpenAIKey: (String) -> Bool = { _ in false }
     var openDataFolder: () -> Void
     var about: () -> Void
     /// False in dev builds without a feed, where the row is hidden.
@@ -473,6 +487,7 @@ struct SettingsFace: View {
     @Binding var language: AppLanguage
     @AppStorage(AccountEmailPrivacy.defaultsKey) private var hideAccountEmail = false
     let accounts: [AntigravityAccount]
+    let openAIAPIs: [OpenAIStatus]
     let connecting: Bool
     let onBack: () -> Void
 
@@ -488,9 +503,10 @@ struct SettingsFace: View {
     private var columns: PanelColumns { PanelColumns(rawValue: columnsSetting) ?? .auto }
 
     init(settings: PopoverSettings, language: Binding<AppLanguage>, editingColor: QuotaLevel? = nil,
-         accounts: [AntigravityAccount] = [], connecting: Bool = false,
+         accounts: [AntigravityAccount] = [], openAIAPIs: [OpenAIStatus] = [], connecting: Bool = false,
          onBack: @escaping () -> Void) {
         self.accounts = accounts
+        self.openAIAPIs = openAIAPIs
         self.connecting = connecting
         self.settings = settings
         _language = language
@@ -505,6 +521,7 @@ struct SettingsFace: View {
         var menuBarColors = MenuBarColors()
         var menuBarProviders = MenuBarProvider.all
         var refreshMode = 0
+        var passReminder = false
         var antigravityEnabled = false
     }
 
@@ -515,6 +532,7 @@ struct SettingsFace: View {
                       menuBarColors: settings.menuBarColors(),
                       menuBarProviders: settings.menuBarProviders(),
                       refreshMode: settings.refreshMode(),
+                      passReminder: settings.passReminder(),
                       antigravityEnabled: settings.antigravityEnabled())
     }
 
@@ -542,6 +560,8 @@ struct SettingsFace: View {
                           options: RefreshMode.allCases.map { ($0.rawValue, $0.label) })
                 row("arrow.clockwise", L("Refresh usage"), nil, action: settings.refresh)
                 row("key", L("Authorize reset credits"), L("Queries Claude reset credits and the full quota."), action: settings.authorize)
+                switchRow("bell", L("Reset credit reminder"), L("Notifies you a day before one expires."),
+                          isOn: flags.passReminder) { settings.setPassReminder($0) }
                 switchRow(AntigravityConfiguration.iconName, AntigravityConfiguration.name,
                           accounts.isEmpty ? L("Reads local app or agy CLI quota.") : L("Each account refreshes separately."), brandIcon: true,
                           isOn: flags.antigravityEnabled) { settings.setAntigravityEnabled($0) }
@@ -564,8 +584,18 @@ struct SettingsFace: View {
                     action: settings.configureOpenCodeGo)
                 row(CommandCodeConfiguration.iconName, CommandCodeConfiguration.name, L("Reads the Command Code CLI key or your own."),
                     brandIcon: true, action: settings.configureCommandCode)
-                row("codex", OpenAIConfiguration.name, L("Models and balance for OpenAI or a relay."),
-                    brandIcon: true, action: settings.configureOpenAI)
+                if openAIAPIs.isEmpty {
+                    row("codex", OpenAIConfiguration.name, L("Models and balance for OpenAI or a relay."),
+                        brandIcon: true, action: { settings.configureOpenAI(nil) })
+                } else {
+                    ForEach(openAIAPIs) { api in
+                        row("codex", api.displayName, openAISubtitle(api),
+                            brandIcon: true, hoverID: "openai:\(api.id)",
+                            action: { settings.configureOpenAI(api.id) })
+                    }
+                    row("plus.circle", L("Add OpenAI API"), L("Models and balance for OpenAI or a relay."),
+                        action: { settings.configureOpenAI(nil) })
+                }
                 row(GeminiKeyConfiguration.iconName, GeminiKeyConfiguration.name, L("Checks the key every 30 minutes."),
                     brandIcon: true, action: settings.configureGemini)
 
@@ -589,6 +619,12 @@ struct SettingsFace: View {
         }
         .padding(.vertical, PopoverMetrics.faceVerticalPadding)
         .onAppear(perform: reload)
+    }
+
+    private func openAISubtitle(_ api: OpenAIStatus) -> String {
+        if api.state == .unreadable { return L("Enter the key again once.") }
+        let host = api.host.isEmpty ? "" : (hideAccountEmail ? AccountEmailPrivacy.maskedText : api.host)
+        return [host, api.keyHint].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private var menuBarColorsRow: some View {
@@ -1040,6 +1076,7 @@ struct ServiceCard: View {
     var recovery: ClaudeUsageHelp? = nil
     /// Shown as a quiet link at the bottom of a live Claude card that has no reset passes yet.
     var onAuthorize: (() -> Void)? = nil
+    var authorizationLapsed = false
     var onConfigureOpenCode: (() -> Void)? = nil
     var currentCodex = false
     var agy: AntigravityCardAction? = nil
@@ -1103,6 +1140,10 @@ struct ServiceCard: View {
         .modifier(PopoverCardSurface())
     }
 
+    private var authorizeLabel: String {
+        authorizationLapsed ? L("Authorization expired. Authorize again to update reset credits.") : L("Authorize reset credits")
+    }
+
     /// Every renewal pass in one pill: how many, and when the first one lapses.
     private func smallRenewalPill(count: Int, expiry: Date?, fallback: String?, named: Bool) -> some View {
         HStack(spacing: 4) {
@@ -1159,7 +1200,7 @@ struct ServiceCard: View {
                 .lineLimit(1)
         } else if let onAuthorize {
             Button(action: onAuthorize) {
-                Label(L("Authorize reset credits"), systemImage: "key")
+                Label(authorizeLabel, systemImage: "key")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1265,7 +1306,7 @@ struct ServiceCard: View {
                 }
             } else if let onAuthorize {
                 Button(action: onAuthorize) {
-                    Label(L("Authorize reset credits"), systemImage: "key")
+                    Label(authorizeLabel, systemImage: "key")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                 }
@@ -1990,7 +2031,7 @@ struct BrandIconView: View {
 }
 
 private enum PanelCard: Identifiable {
-    case service(ServiceStatus), openAI, gemini
+    case service(ServiceStatus), openAI(OpenAIStatus), gemini
 
     var isAPI: Bool {
         if case .service = self { return false }
@@ -2000,22 +2041,27 @@ private enum PanelCard: Identifiable {
     var id: String {
         switch self {
         case let .service(service): PanelCardID.service(service.name)
-        case .openAI: PanelCardID.openAI
+        case let .openAI(status): PanelCardID.openAI(status.id)
         case .gemini: PanelCardID.gemini
         }
     }
 
-    /// Cards of one family sit side by side by default: two Codex logins, two Antigravity accounts.
+    /// Cards of one family sit side by side by default: two Codex logins, two Antigravity accounts,
+    /// or multiple OpenAI APIs.
     var family: String {
         switch self {
         case let .service(service): service.providerTitle
-        case .openAI, .gemini: id
+        case .openAI: PanelCardID.openAI
+        case .gemini: PanelCardID.gemini
         }
     }
 }
 
-/// Between the quota accounts and the API keys: a hairline across the panel with "API" in it.
+/// Between the quota accounts and the API keys: a hairline across the panel with "API" centered in
+/// it and an optional `+` button at the trailing edge to add another OpenAI-compatible API.
 private struct APISectionDivider: View {
+    var onAdd: (() -> Void)? = nil
+
     var body: some View {
         HStack(spacing: 8) {
             line
@@ -2024,11 +2070,25 @@ private struct APISectionDivider: View {
                 .tracking(0.6)
                 .foregroundStyle(Color.primary.opacity(0.42))
                 .fixedSize()
-            line
+            HStack(spacing: 6) {
+                line
+                if let onAdd {
+                    Button(action: onAdd) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(0.48))
+                            .frame(width: 16, height: 16)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .pointingHandCursor()
+                    .help(L("Add OpenAI API"))
+                    .accessibilityLabel(L("Add OpenAI API"))
+                }
+            }
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
     }
 
     private var line: some View {

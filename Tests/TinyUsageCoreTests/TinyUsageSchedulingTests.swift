@@ -22,6 +22,98 @@ final class TinyUsageSchedulingTests: XCTestCase {
         XCTAssertFalse(restored.skipped(now: now.addingTimeInterval(301), manual: true).contains("Codex"))
     }
 
+    private func schedule(_ body: (inout AdaptiveUsageSchedule) throws -> Void) rethrows {
+        let suite = "tinyusage.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var schedule = AdaptiveUsageSchedule(defaults: defaults)
+        try body(&schedule)
+    }
+
+    private func card(_ percent: Int?, _ name: String = "Codex", stale: Bool = false) -> ServiceStatus {
+        ServiceStatus(name: name, iconName: "codex", sessionResetAt: nil, weeklyResetAt: nil,
+                      sessionRemainingPercent: percent, models: [], isAvailable: percent != nil, statusNote: nil, isStale: stale)
+    }
+
+    func testRefusedLoginHoldsBackTheBackgroundButNotTheUser() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000), soon = now.addingTimeInterval(60)
+        schedule { schedule in
+            schedule.record(card(nil).withCooldownHint(1800, loginRejected: true), now: now)
+            XCTAssertTrue(schedule.skipped(now: soon, manual: false).contains("Codex"))
+            XCTAssertFalse(schedule.skipped(now: soon, manual: true).contains("Codex"))
+            // Signed in again: the background carries on too.
+            schedule.record(card(50).withCooldownHint(0), now: soon)
+            XCTAssertFalse(schedule.skipped(now: soon.addingTimeInterval(121), manual: false).contains("Codex"))
+            // A rate limit after a refusal holds for the user as well.
+            schedule.record(card(nil).withCooldownHint(1800, loginRejected: true), now: soon)
+            schedule.record(card(nil).withCooldownHint(900), now: soon)
+            XCTAssertTrue(schedule.skipped(now: soon.addingTimeInterval(60), manual: true).contains("Codex"))
+        }
+    }
+
+    func testFirstFailureIsRetriedSoonThenBacksOff() {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        schedule { schedule in
+            // Idle overnight: the interval has grown to its ceiling.
+            for _ in 0..<6 { schedule.record(card(80), now: now); now += 1801 }
+            schedule.record(card(80), now: now)
+            XCTAssertTrue(schedule.skipped(now: now.addingTimeInterval(1700), manual: false).contains("Codex"))
+            // Woken with no network yet: the next try is two minutes away, not thirty.
+            now += 1801
+            schedule.record(card(80, stale: true), now: now)
+            XCTAssertFalse(schedule.skipped(now: now.addingTimeInterval(121), manual: false).contains("Codex"))
+            // Still failing: back off as before.
+            schedule.record(card(80, stale: true), now: now)
+            XCTAssertTrue(schedule.skipped(now: now.addingTimeInterval(121), manual: false).contains("Codex"))
+        }
+    }
+
+    func testAntigravityIsNeverReadMoreOftenThanEveryTenMinutes() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        schedule { schedule in
+            for name in ["Antigravity", "Antigravity 1"] {
+                schedule.record(card(80, name), now: now)
+                XCTAssertTrue(schedule.skipped(now: now.addingTimeInterval(590), manual: false).contains(name))
+                XCTAssertFalse(schedule.skipped(now: now.addingTimeInterval(601), manual: false).contains(name))
+                XCTAssertFalse(schedule.skipped(now: now.addingTimeInterval(1), manual: true).contains(name))
+            }
+        }
+    }
+
+    func testManualRefreshRetriesRefusedEndpointsButNotRateLimitedOnes() async throws {
+        let suite = "tinyusage.backoff.test.\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let now = Date()
+        func answer(_ code: Int) throws -> HTTPURLResponse {
+            try XCTUnwrap(HTTPURLResponse(url: URL(string: "https://example.test")!, statusCode: code, httpVersion: nil, headerFields: nil))
+        }
+        let first = EndpointBackoff(suiteName: suite)
+        await first.record(try answer(401), key: "refused", now: now)
+        await first.record(try answer(429), key: "limited", now: now)
+        let restored = EndpointBackoff(suiteName: suite)
+        let before = await restored.remaining("refused", now: now)
+        XCTAssertGreaterThan(before, 0)
+        await restored.retryRejected()
+        let refused = await restored.remaining("refused", now: now), limited = await restored.remaining("limited", now: now)
+        XCTAssertEqual(refused, 0)
+        XCTAssertGreaterThan(limited, 0)
+    }
+
+    func testCodexSkipsRecordsWithoutAnyWindow() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let dir = home.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let reset = Int(Date().addingTimeInterval(3600).timeIntervalSince1970)
+        func record(_ limits: String) -> String {
+            #"{"timestamp":"\#(ISO8601DateFormatter().string(from: Date()))","type":"event_msg","payload":{"type":"token_count","rate_limits":\#(limits)}}"#
+        }
+        let lines = [record(#"{"limit_id":"codex","primary":{"used_percent":40,"window_minutes":300,"resets_at":\#(reset)}}"#),
+                     record(#"{"limit_id":"premium","primary":null,"secondary":null}"#)]
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: dir.appendingPathComponent("a.jsonl"))
+        XCTAssertEqual(LiveUsageDataSource().fetchCodexLocalSessions(name: "Codex", home: home).sessionRemainingPercent, 60)
+    }
+
     func testHookOmitsMissingWindow() {
         let source = LiveUsageDataSource()
         let hook = LiveUsageDataSource.parseHookRateLimits(["rate_limits": ["five_hour": ["used_percentage": 20.0]]])!

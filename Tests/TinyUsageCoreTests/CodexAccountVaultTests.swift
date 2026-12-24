@@ -150,6 +150,74 @@ final class CodexAccountVaultTests: XCTestCase {
         XCTAssertEqual(CodexAccountVault.stored().first?.refreshToken, "rt-new")
     }
 
+    func testOnlyCodexsOwnRefusalsEndALogin() async throws {
+        func refusal(_ status: Int, _ body: String) -> Bool { CodexAccountVault.isRefusal(status: status, body: Data(body.utf8)) }
+        XCTAssertTrue(refusal(400, #"{"error":"invalid_grant"}"#))
+        XCTAssertTrue(refusal(401, #"{"error":{"code":"refresh_token_invalidated"}}"#))
+        XCTAssertTrue(refusal(401, #"{"code":"token_revoked"}"#))
+        XCTAssertFalse(refusal(401, "<html>Proxy sign-in</html>"))
+        XCTAssertFalse(refusal(400, #"{"error":"invalid_request"}"#))
+        XCTAssertFalse(refusal(400, ""))
+        XCTAssertFalse(refusal(503, #"{"error":"unavailable"}"#))
+
+        // A proxy's page leaves the login to be tried again.
+        CodexAccountVault.sync([auth("acct-a", days: 1, refresh: "rt-a")])
+        let calls = Sent()
+        for _ in 0..<2 {
+            await CodexAccountVault.renew(excluding: [], now: now) { request in
+                await calls.add(request)
+                return (Data("<html>".utf8), HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        let count = await calls.all.count
+        XCTAssertEqual(count, 2)
+    }
+
+    func testASecondProcessNeverSpendsTheSameToken() async throws {
+        CodexAccountVault.sync([auth("acct-a", days: 1, refresh: "rt-a")])
+        // flock belongs to the open file, so another descriptor stands in for another process.
+        let other = open(CodexAccountVault.root.appendingPathComponent(".renewing").path, O_CREAT | O_RDWR, 0o600)
+        defer { close(other) }
+        XCTAssertEqual(flock(other, LOCK_EX | LOCK_NB), 0)
+        let renewed = await CodexAccountVault.renew(excluding: [], now: now) { _ in
+            XCTFail("renewed while another process was"); throw URLError(.badURL)
+        }
+        XCTAssertEqual(renewed, 0)
+        XCTAssertEqual(CodexAccountVault.stored().count, 1)
+    }
+
+    func testARenewalOutlivesTheRefreshThatAskedForIt() async throws {
+        CodexAccountVault.sync([auth("acct-a", days: -60, refresh: "rt-a")])
+        let fresh = jwt(["exp": now.timeIntervalSince1970 + 10 * 86_400])
+        let sent = Sent()
+        let refresh = Task {
+            await CodexAccountVault.renewIfDue(excluding: { [] }) { request in
+                await sent.add(request)
+                try await Task.sleep(for: .milliseconds(300))   // throws if the cancellation got here
+                let body = try JSONSerialization.data(withJSONObject: ["access_token": fresh, "refresh_token": "rt-a-2"])
+                return (body, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        while await sent.all.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        refresh.cancel()
+        await refresh.value
+        XCTAssertEqual(CodexAccountVault.stored().first?.refreshToken, "rt-a")  // still on its way
+        for _ in 0..<200 where CodexAccountVault.stored().first?.refreshToken == "rt-a" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(CodexAccountVault.stored().first?.refreshToken, "rt-a-2")
+    }
+
+    func testAnAccountSwitchedToMeanwhileIsLeftToTheCLI() async throws {
+        CodexAccountVault.sync([auth("acct-a", days: 1, refresh: "rt-a")])
+        final class Asked: @unchecked Sendable { var times = 0 }
+        let asked = Asked()
+        @Sendable func owned() -> Set<String> { asked.times += 1; return asked.times > 1 ? ["acct-a"] : [] }
+        await CodexAccountVault.renew(excluding: owned(), now: now) { _ in
+            XCTFail("renewed the account the CLI now uses"); throw URLError(.badURL)
+        }
+    }
+
     func testWriteBackLeavesAReplacedCopyAlone() throws {
         try writeStash(["a": auth("acct-a", days: 1, refresh: "rt-newer-from-cc-switch")])
         CodexAccountVault.writeBack(oldRefresh: "rt-a", tokens: ["refresh_token": "rt-a-2"], lastRefresh: "now")

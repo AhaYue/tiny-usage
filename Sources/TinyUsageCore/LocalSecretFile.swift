@@ -46,6 +46,12 @@ enum LocalSecretFile {
         try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
     }
 
+    /// Renames a file that can't be read, next to where it was and still readable only by this user.
+    static func setAside(_ name: String, now: Date = Date()) throws {
+        let target = url("\(name).unreadable-\(Int(now.timeIntervalSince1970))")
+        try FileManager.default.moveItem(at: url(name), to: target)
+    }
+
     static func remove(_ name: String) throws {
         do {
             try FileManager.default.removeItem(at: url(name))

@@ -254,9 +254,11 @@ extension LiveUsageDataSource {
             q[kSecUseAuthenticationContext as String] = ctx
         }
         var result: CFTypeRef?
-        guard KeychainAccess.perform(interactive: interactive, credentialService: "Claude Safe Storage", {
+        let status = KeychainAccess.perform(interactive: interactive, credentialService: "Claude Safe Storage") {
             SecItemCopyMatching(q as CFDictionary, &result)
-        }) == errSecSuccess,
+        }
+        ClaudeAuthorization.note(status, hadReading: { readClaudeUsageCacheRaw()?["cedar_ember"] != nil })
+        guard status == errSecSuccess,
               let data = result as? Data, let s = String(data: data, encoding: .utf8) else { return nil }
         return s
     }

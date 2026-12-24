@@ -235,6 +235,28 @@ final class AntigravityTests: XCTestCase {
         XCTAssertEqual(counter.usageCalls, 2)
     }
 
+    func testUsesTheUsageCommandWhereAgyHasIt() {
+        XCTAssertEqual(AntigravityCLIUsage.usageArguments(for: .init(major: 1, minor: 5, patch: 21)), ["-p", "/usage", "--output-format", "json"])
+        XCTAssertEqual(AntigravityCLIUsage.usageArguments(for: .init(major: 1, minor: 5, patch: 22)), ["usage", "--json"])
+    }
+
+    func testAnOlderServersWindowNeverReplacesTheCurrentOne() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000), day: TimeInterval = 86_400
+        func reading(_ left: Int, reset: TimeInterval, at: TimeInterval) -> AntigravityUsage.Reading {
+            .init(primary: .init(name: "Gemini", session: nil, weekly: .init(remaining: left, resetAt: start.addingTimeInterval(reset))),
+                  extras: [], account: AccountInfo(email: "a@example.com"), sourceNote: "", observedAt: start.addingTimeInterval(at))
+        }
+        let memory = AntigravityUsage.WindowMemory()
+        func settled(_ left: Int, reset: TimeInterval, at: TimeInterval) -> Int? {
+            memory.settle(reading(left, reset: reset, at: at)).primary.weekly?.remaining
+        }
+        XCTAssertEqual(settled(5, reset: 2 * day, at: 0), 5)
+        XCTAssertEqual(settled(100, reset: 7 * day, at: 600), 100)      // the week was reset
+        XCTAssertEqual(settled(5, reset: 2 * day, at: 1200), 100)       // an old server answers
+        XCTAssertEqual(settled(98, reset: 7 * day, at: 1800), 98)       // the current window, a little used
+        XCTAssertEqual(settled(5, reset: 2 * day, at: 1800 + 7201), 5)  // hours later every server says so
+    }
+
     func testSubprocessBlocksBrowserLaunchersAndRunsInEmptyTempDirectory() async throws {
         let script = """
         pwd
@@ -323,7 +345,7 @@ final class AntigravityTests: XCTestCase {
         let cli = AntigravityCLIUsage(
             locateBinary: { "/fake/agy" },
             runVersion: { _, _ in Data("1.5.21\n".utf8) },
-            runUsageWithLog: { _, _ in .init(stdout: report, log: log) }
+            runUsageWithLog: { _, _, _ in .init(stdout: report, log: log) }
         )
         let rawReading = await cli.read(home: URL(fileURLWithPath: "/tmp"))
         let reading = try XCTUnwrap(rawReading)

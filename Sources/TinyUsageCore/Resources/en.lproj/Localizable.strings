@@ -48,10 +48,15 @@
 "Open Claude Code to restore it." = "Open Claude Code to restore it.";
 "Authorize query" = "Authorize query";
 "Authorize reset credits" = "Authorize reset credits";
+"Authorization expired. Authorize again to update reset credits." = "Authorization expired. Authorize again to update reset credits.";
+"Reset credit reminder" = "Reset credit reminder";
+"Notifies you a day before one expires." = "Notifies you a day before one expires.";
+"Unused reset credits: %lld. Expires %@." = "Unused reset credits: %lld. Expires %@.";
+"Allow notifications for Tiny Usage in System Settings → Notifications, then turn this on again." = "Allow notifications for Tiny Usage in System Settings → Notifications, then turn this on again.";
 "Reads the Claude login credential from the keychain; macOS asks only after you confirm" = "Reads the Claude login credential from the keychain; macOS asks only after you confirm";
 "Reads the Claude login credential from the keychain to query quota; macOS asks only after you confirm" = "Reads the Claude login credential from the keychain to query quota; macOS asks only after you confirm";
 "Authorize viewing Claude reset credits?" = "Authorize viewing Claude reset credits?";
-"Only reads the login credential to query reset credits and the full quota; it doesn't change your login. When macOS asks, choose “Always Allow” and it won't ask again." = "Only reads the login credential to query reset credits and the full quota; it doesn't change your login. When macOS asks, choose “Always Allow” and it won't ask again.";
+"Only reads the login credential to query reset credits and the full quota; it doesn't change your login. When macOS asks, choose “Always Allow”; it asks again only after the app is updated." = "Only reads the login credential to query reset credits and the full quota; it doesn't change your login. When macOS asks, choose “Always Allow”; it asks again only after the app is updated.";
 "Authorize" = "Authorize";
 "Cancel" = "Cancel";
 "OK" = "OK";
@@ -260,6 +265,9 @@
 "Couldn't remove the API settings." = "Couldn't remove the API settings.";
 "Copy the API key" = "Copy the API key";
 "API settings" = "API settings";
+"Add OpenAI API" = "Add OpenAI API";
+"Name (optional)" = "Name (optional)";
+"Optional, e.g. OpenRouter" = "Optional, e.g. OpenRouter";
 "View balance on OpenAI" = "View balance on OpenAI";
 "Balance unavailable" = "Balance unavailable";
 "Models unavailable" = "Models unavailable";

@@ -14,6 +14,57 @@ final class ClaudeCLIUsageTests: XCTestCase {
         XCTAssertEqual(reading.session?.resetAt, try date("2026-10-01T07:30:00Z"))
         XCTAssertEqual(reading.weekly?.used, 17.5)
         XCTAssertEqual(reading.weekly?.resetAt, try date("2026-10-05T14:59:00Z"))
+        XCTAssertEqual(reading.scoped, [.init(model: "Sonnet", window: .init(used: 82, resetAt: try date("2026-10-01T15:00:00Z")))])
+    }
+
+    func testServerRowsFillInWhatTheTextLeavesOut() throws {
+        let now = try date("2026-10-01T07:00:00Z")
+        func row(_ kind: String, _ percent: Double, model: String? = nil) -> [String: Any] {
+            ["kind": kind, "percent": percent, "resets_at": "2026-10-01T09:00:00.123Z",
+             "scope": model.map { ["model": ["display_name": $0]] } ?? NSNull()]
+        }
+        func output(_ text: String, _ rows: Any) throws -> Data {
+            try JSONSerialization.data(withJSONObject: [
+                ["type": "assistant", "usage_report": ["rate_limits": ["limits": rows]]],
+                ["type": "result", "is_error": false, "result": text]])
+        }
+        let rows = [row("session", 12), row("weekly_all", 34), row("weekly_scoped", 56, model: "Fable"), row("other", 99)]
+        let reading = try XCTUnwrap(ClaudeCLIUsage.parse(output("You are using your subscription", rows), now: now))
+        XCTAssertEqual(reading.session?.used, 12)
+        XCTAssertEqual(reading.weekly?.used, 34)
+        XCTAssertEqual(reading.scoped.map(\.model), ["Fable"])
+        // The text wins where it speaks.
+        let both = try XCTUnwrap(ClaudeCLIUsage.parse(output("Current session: 20% used\nCurrent week (Fable): 5% used", rows), now: now))
+        XCTAssertEqual(both.session?.used, 20)
+        XCTAssertEqual(both.weekly?.used, 34)
+        XCTAssertEqual(both.scoped.map(\.window.used), [5])
+        XCTAssertNil(ClaudeCLIUsage.parse(try output("Nothing", NSNull()), now: now))
+    }
+
+    @MainActor
+    func testResetPassesStayUntilTheyLapseUnlessTheWeekWasReset() async throws {
+        let profile = try isolatedProfile()
+        defer { cleanProfile(profile) }
+        try Self.writeProfile("passes", to: profile)
+        let source = LiveUsageDataSource()
+        let file = LiveUsageDataSource.supportDirectory.appendingPathComponent("claude_usage.json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let iso = ISO8601DateFormatter(), later = iso.string(from: Date().addingTimeInterval(20 * 3600))
+        source.writeClaudeUsageCache(try JSONSerialization.data(withJSONObject: [
+            "seven_day": ["utilization": 49, "resets_at": later],
+            "cedar_ember": ["grants": [["resets_left": 1, "ends_at": later]]]]))
+        // Two days old: past any reading's age, but the pass itself still runs.
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-48 * 3600)], ofItemAtPath: file.path)
+        func passes(weekUsed: Int) async throws -> Int {
+            let response = try Self.response("Current session: 10% used\nCurrent week (all models): \(weekUsed)% used")
+            let card = await source.fetchClaudeCards(userInitiated: false, cliUsage: ClaudeCLIUsage { _, _ in response }).first
+            return try XCTUnwrap(card).models.filter { $0.groupLabel == ModelStatus.renewalCreditGroup }.count
+        }
+        let kept = try await passes(weekUsed: 72)
+        XCTAssertEqual(kept, 1)
+        // The same week, but less of it used than before: a pass was spent.
+        let spent = try await passes(weekUsed: 3)
+        XCTAssertEqual(spent, 0)
     }
 
     func testPartialAndExpiredWindowsKeepOnlyCurrentQuota() throws {

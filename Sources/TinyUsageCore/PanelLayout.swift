@@ -98,6 +98,9 @@ extension PanelArrangement: RawRepresentable {
 enum PanelCardID {
     static func service(_ name: String) -> String { "service:\(name)" }
     static let openAI = "openai"
+    static func openAI(_ id: String) -> String {
+        id == OpenAIConfiguration.legacyID ? openAI : "openai:\(id)"
+    }
     static let gemini = "gemini"
 }
 

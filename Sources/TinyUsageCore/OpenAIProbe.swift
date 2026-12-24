@@ -34,7 +34,8 @@ struct OpenAIProbe: Sendable {
 
     func check() async -> OpenAIStatus {
         let host = configuration.base.host?.lowercased() ?? ""
-        var status = OpenAIStatus(state: .unreachable, host: host, keyHint: APIKey.hint(for: configuration.key),
+        var status = OpenAIStatus(id: configuration.id, name: configuration.label,
+                                  state: .unreachable, host: host, keyHint: APIKey.hint(for: configuration.key),
                                   checkedAt: Date(), official: configuration.isOpenAI)
         let response = await get(configuration.base.appendingPathComponent("models"))
         if response.status == 401 { status.state = .rejected; return status }

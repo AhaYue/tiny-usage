@@ -30,6 +30,8 @@ struct ServiceStatus: Identifiable {
     /// fetch cooldown: `nil` = leave cooldown unchanged, `0` = clear it (live success),
     /// `> 0` = back off for that many seconds (e.g. an HTTP 429 `Retry-After`).
     let cooldownHint: TimeInterval?
+    /// The cooldown comes from a refused login (401/403), which the user can mend and retry at once.
+    let loginRejected: Bool
     /// True when the live source has been unreachable long enough (>15 min) that the last-known data
     /// is no longer trustworthy — the UI shows an actionable "couldn't fetch" state (popover banner)
     /// instead of stale numbers. The model labels are kept so
@@ -61,6 +63,7 @@ struct ServiceStatus: Identifiable {
         isStale: Bool = false,
         infoText: String? = nil,
         cooldownHint: TimeInterval? = nil,
+        loginRejected: Bool = false,
         dataUnavailable: Bool = false,
         account: AccountInfo? = nil,
         observedAt: Date? = nil,
@@ -82,6 +85,7 @@ struct ServiceStatus: Identifiable {
         self.isStale = isStale
         self.infoText = infoText
         self.cooldownHint = cooldownHint
+        self.loginRejected = loginRejected
         self.dataUnavailable = dataUnavailable
         self.account = account
         self.sourceID = sourceID
@@ -105,8 +109,8 @@ struct ServiceStatus: Identifiable {
     }
 
     /// Return a copy carrying a cooldown signal for `UsageStore` (see `cooldownHint`).
-    func withCooldownHint(_ hint: TimeInterval?) -> ServiceStatus {
-        copy(cooldownHint: .some(hint))
+    func withCooldownHint(_ hint: TimeInterval?, loginRejected: Bool = false) -> ServiceStatus {
+        copy(cooldownHint: .some(hint), loginRejected: loginRejected)
     }
 
     /// Return a copy carrying `account`, unless the source already named one — a provider that read
@@ -155,6 +159,7 @@ struct ServiceStatus: Identifiable {
         isStale: Bool? = nil,
         infoText: String?? = nil,
         cooldownHint: TimeInterval?? = nil,
+        loginRejected: Bool? = nil,
         account: AccountInfo?? = nil,
         observedAt: Date?? = nil,
         models: [ModelStatus]? = nil,
@@ -176,6 +181,7 @@ struct ServiceStatus: Identifiable {
             isStale: isStale ?? self.isStale,
             infoText: infoText ?? self.infoText,
             cooldownHint: cooldownHint ?? self.cooldownHint,
+            loginRejected: loginRejected ?? self.loginRejected,
             dataUnavailable: dataUnavailable,
             account: account ?? self.account,
             observedAt: observedAt ?? self.observedAt,

@@ -23,6 +23,10 @@ enum APIKey {
 
 enum APIKeyState: String, Codable {
     case checking, working, rejected, unreachable, unreadable
+
+    /// Keys are checked every half hour; one that couldn't be reached is tried again after five
+    /// minutes, so a dropped connection doesn't stay on the card for the rest of it.
+    var recheckAfter: TimeInterval { self == .unreachable ? 300 : 1800 }
 }
 
 struct APIKeyHeader: View {
@@ -44,8 +48,10 @@ struct APIKeyHeader: View {
                     Text(name)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color.primary.opacity(0.9))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                     Spacer(minLength: 4)
-                    badge
+                    badge.fixedSize()
                 }
                 HStack(spacing: 6) {
                     Text(keyHint)

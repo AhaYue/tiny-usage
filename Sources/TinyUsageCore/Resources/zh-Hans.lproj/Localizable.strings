@@ -48,10 +48,15 @@
 "Open Claude Code to restore it." = "打开 Claude Code 后自动恢复。";
 "Authorize query" = "授权查询";
 "Authorize reset credits" = "授权查看重置卡";
+"Authorization expired. Authorize again to update reset credits." = "授权已失效，重新授权以更新重置卡";
+"Reset credit reminder" = "重置卡到期提醒";
+"Notifies you a day before one expires." = "到期前一天发通知。";
+"Unused reset credits: %lld. Expires %@." = "还有 %lld 张重置卡没用，%@ 到期。";
+"Allow notifications for Tiny Usage in System Settings → Notifications, then turn this on again." = "请在「系统设置 → 通知」中允许 Tiny Usage 发送通知，然后重新打开此开关。";
 "Reads the Claude login credential from the keychain; macOS asks only after you confirm" = "读取钥匙串中的 Claude 登录凭据；确认后系统才会询问";
 "Reads the Claude login credential from the keychain to query quota; macOS asks only after you confirm" = "读取钥匙串中的 Claude 登录凭据查询配额；确认后系统才会询问";
 "Authorize viewing Claude reset credits?" = "授权查看 Claude 重置卡？";
-"Only reads the login credential to query reset credits and the full quota; it doesn't change your login. When macOS asks, choose “Always Allow” and it won't ask again." = "只读取登录凭据查询重置卡与完整配额，不修改登录。系统询问时选择「始终允许」，之后不再询问。";
+"Only reads the login credential to query reset credits and the full quota; it doesn't change your login. When macOS asks, choose “Always Allow”; it asks again only after the app is updated." = "只读取登录凭据查询重置卡与完整配额，不修改登录。系统询问时选择「始终允许」，更新 App 后才需重新授权。";
 "Authorize" = "授权";
 "Cancel" = "取消";
 "OK" = "好";
@@ -260,6 +265,9 @@
 "Couldn't remove the API settings." = "无法移除 API 设置。";
 "Copy the API key" = "复制 API 密钥";
 "API settings" = "API 设置";
+"Add OpenAI API" = "添加 OpenAI API";
+"Name (optional)" = "名称（可选）";
+"Optional, e.g. OpenRouter" = "可选，例如 OpenRouter";
 "View balance on OpenAI" = "前往 OpenAI 查看余额";
 "Balance unavailable" = "暂时无法查询余额";
 "Models unavailable" = "暂无模型列表";

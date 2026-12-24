@@ -20,7 +20,6 @@ enum GeminiKeyConfiguration {
 
     static let name = "Gemini API"
     static let iconName = "gemini"
-    static let checkInterval: TimeInterval = 30 * 60
     private static let configuredKey = "tinyusage.gemini.configured"
     private static let balanceKey = "tinyusage.gemini.balance"
     private static let balanceDateKey = "tinyusage.gemini.balanceDate"
@@ -175,7 +174,7 @@ extension UsageStore {
     /// Checks at most every half hour unless forced (a manual refresh, a new key).
     func checkGeminiIfDue(force: Bool = false) {
         guard GeminiKeyConfiguration.isConfigured, !checkingGemini else { return }
-        if !force, let last = gemini?.checkedAt, Date().timeIntervalSince(last) < GeminiKeyConfiguration.checkInterval {
+        if !force, let gemini, let last = gemini.checkedAt, Date().timeIntervalSince(last) < gemini.state.recheckAfter {
             return
         }
         let previous = gemini

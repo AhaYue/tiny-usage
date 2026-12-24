@@ -37,10 +37,14 @@ final class OpenAIAPITests: XCTestCase {
     }
 
     func testBaseURLAndKeyMustStayTogether() throws {
-        let first = try OpenAIConfiguration(address: " https://example.com/ ", key: " test-key ")
+        let first = try OpenAIConfiguration(name: "  My Relay  ", address: " https://example.com/ ", key: " test-key ")
         XCTAssertEqual(first.base.absoluteString, "https://example.com/v1")
-        let same = try OpenAIConfiguration(address: "https://example.com/v1/", key: "", current: first)
+        XCTAssertEqual(first.label, "My Relay")
+        XCTAssertEqual(first.displayName, "My Relay")
+        let same = try OpenAIConfiguration(name: "Renamed", address: "https://example.com/v1/", key: "", current: first)
+        XCTAssertEqual(same.id, first.id)
         XCTAssertEqual(same.key, "test-key")
+        XCTAssertEqual(same.label, "Renamed")
         for address in ["https://other.example.com", "https://example.com/proxy/v1", "https://example.com:8443"] {
             XCTAssertThrowsError(try OpenAIConfiguration(address: address, key: "", current: first))
         }
@@ -51,9 +55,66 @@ final class OpenAIAPITests: XCTestCase {
         XCTAssertThrowsError(try OpenAIConfiguration(address: "https://example.com", key: "bad\nheader"))
         XCTAssertNoThrow(try OpenAIConfiguration(address: "http://127.0.0.1:8080/v1", key: Self.key))
         XCTAssertFalse(OpenAIConfiguration.isConfigured)
-        XCTAssertNil(OpenAIConfiguration.load())
+        XCTAssertEqual(OpenAIConfiguration.loadAll(), [])
+        XCTAssertNil(OpenAIConfiguration.load(id: first.id))
         XCTAssertThrowsError(try first.save())
-        XCTAssertThrowsError(try OpenAIConfiguration.remove())
+        XCTAssertThrowsError(try OpenAIConfiguration.remove(id: first.id))
+    }
+
+    func testDecodeMigratesLegacySingleEntryAndRoundTripsMultiple() throws {
+        let legacy = #"{"address":"https://relay.example.com/v1","key":"sk-legacy-1234"}"#
+        let migrated = try XCTUnwrap(OpenAIConfiguration.decode(legacy))
+        XCTAssertEqual(migrated.count, 1)
+        XCTAssertEqual(migrated[0].id, OpenAIConfiguration.legacyID)
+        XCTAssertEqual(migrated[0].label, "")
+        XCTAssertEqual(migrated[0].displayName, OpenAIConfiguration.name)
+        XCTAssertEqual(migrated[0].base.absoluteString, "https://relay.example.com/v1")
+        XCTAssertEqual(migrated[0].key, "sk-legacy-1234")
+
+        let second = try OpenAIConfiguration(id: "openrouter", name: String(repeating: "x", count: 60),
+                                             address: "https://openrouter.ai", key: "sk-or-5678")
+        XCTAssertEqual(second.label.count, OpenAIConfiguration.maxNameLength)
+        let encoded = try OpenAIConfiguration.encode([migrated[0], second])
+        let decoded = try XCTUnwrap(OpenAIConfiguration.decode(encoded))
+        XCTAssertEqual(decoded, [migrated[0], second])
+
+        let duplicate = #"[{"id":"a","address":"https://one.example.com","key":"sk-1"},{"id":"a","address":"https://two.example.com","key":"sk-2"}]"#
+        XCTAssertEqual(OpenAIConfiguration.decode(duplicate)?.map(\.base.host), ["one.example.com"])
+        XCTAssertEqual(OpenAIConfiguration.decode("[]"), [])
+        XCTAssertNil(OpenAIConfiguration.decode("not json"))
+        XCTAssertNil(OpenAIConfiguration.decode(#"[{"id":"bad","address":"http://example.com","key":"sk-1"}]"#))
+    }
+
+    func testAnUnreachableKeyIsCheckedAgainSooner() {
+        XCTAssertEqual(APIKeyState.unreachable.recheckAfter, 300)
+        for state in [APIKeyState.working, .rejected] { XCTAssertEqual(state.recheckAfter, 1800) }
+    }
+
+    func testAnUnreadableFileIsSetAsideNotLost() throws {
+        try LocalSecretFile.write("{broken", to: "aside_test.json")
+        try LocalSecretFile.setAside("aside_test.json", now: Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertFalse(LocalSecretFile.exists("aside_test.json"))
+        let kept = "aside_test.json.unreadable-1800000000"
+        defer { try? LocalSecretFile.remove(kept) }
+        XCTAssertEqual(LocalSecretFile.read(kept), "{broken")
+        let mode = try FileManager.default.attributesOfItem(atPath: LocalSecretFile.url(kept).path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+    }
+
+    func testProbePropagatesConfigurationIDAndName() async throws {
+        let config = try OpenAIConfiguration(id: "relay-2", name: "Backup Relay",
+                                             address: "https://relay.example.com/v1", key: Self.key)
+        let probe = OpenAIProbe(configuration: config) { request in
+            let url = try XCTUnwrap(request.url)
+            let body = url.path == "/v1/models" ? #"{"data":[{"id":"gpt-5.4"}]}"# : "{}"
+            let code = url.path == "/v1/models" ? 200 : 404
+            return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil)!)
+        }
+        let status = await probe.check()
+        XCTAssertEqual(status.id, "relay-2")
+        XCTAssertEqual(status.name, "Backup Relay")
+        XCTAssertEqual(status.displayName, "Backup Relay")
+        XCTAssertEqual(status.state, .working)
     }
 
     func testOfficialOnlyListsDistinctModels() async throws {

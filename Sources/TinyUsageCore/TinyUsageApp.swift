@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import ServiceManagement
 import SwiftUI
+import UserNotifications
 
 private final class QuotaPanel: NSPanel {
     override var canBecomeKey: Bool { true }
@@ -44,6 +45,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     /// When the background tick last read local sources — paces it to `RefreshMode.localInterval`.
     private var lastAutoRefresh: Date?
     private var updater: AppUpdater?
+    private let passReminder = ResetPassReminder()
     private let demo: Bool
     private var style: MenuBarRenderer.Style {
         MenuBarRenderer.Style(rawValue: UserDefaults.standard.integer(forKey: "tinyusage.menuStyle")) ?? .bars
@@ -98,6 +100,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         renderTitle()
         wireClaudeHookIfNeeded()
         if !demo { updater = AppUpdater() }
+        if !demo, ResetPassReminder.isAvailable { UNUserNotificationCenter.current().delegate = self }
         if !demo, RefreshMode.current != .manual { lastAutoRefresh = Date(); store.refresh() }
         if !demo, RefreshMode.current == .manual { store.checkCurrentAgy() }
         if !demo { store.checkAPIKeys() }
@@ -109,9 +112,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         workspaceObservers.append(center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.isSleeping = false
+                // Not a refresh right here: the network is still coming up as the lid opens. The timer's
+                // first tick, a minute from now, reads whatever is due.
                 self?.startTimer()
                 self?.renderTitle()
-                if self?.demo == false, RefreshMode.current != .manual { self?.lastAutoRefresh = Date(); self?.store.refresh() }
             }
         })
         if CommandLine.arguments.contains("--show-panel") { showPanel() }
@@ -168,13 +172,27 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !demo else { return }
         let alert = NSAlert()
         alert.messageText = L("Authorize viewing Claude reset credits?")
-        alert.informativeText = L("Only reads the login credential to query reset credits and the full quota; it doesn't change your login. When macOS asks, choose “Always Allow” and it won't ask again.")
+        alert.informativeText = L("Only reads the login credential to query reset credits and the full quota; it doesn't change your login. When macOS asks, choose “Always Allow”; it asks again only after the app is updated.")
         alert.addButton(withTitle: L("Authorize"))
         alert.addButton(withTitle: L("Cancel"))
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         UserDefaults.standard.set(true, forKey: Self.didAuthorizeKey)
         store.refresh(userInitiated: true, force: true)
+    }
+
+    private func setPassReminder(_ on: Bool) {
+        guard !demo, ResetPassReminder.isAvailable else { return }
+        UserDefaults.standard.set(on, forKey: ResetPassReminder.enabledKey)
+        guard on else { return }
+        Task {
+            if await ResetPassReminder.requestPermission() { passReminder.check(store.services); return }
+            UserDefaults.standard.set(false, forKey: ResetPassReminder.enabledKey)
+            hidePanel()
+            NSApp.activate(ignoringOtherApps: true)
+            alert(L("Reset credit reminder"), L("Allow notifications for Tiny Usage in System Settings → Notifications, then turn this on again."))
+            showPanel()
+        }
     }
 
     private func connectAgy() {
@@ -332,26 +350,29 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func configureOpenAI() {
+    private func configureOpenAI(id: String? = nil) {
         guard !demo else { return }
         hidePanel()
         NSApp.activate(ignoringOtherApps: true)
         defer { showPanel() }
-        let current = OpenAIConfiguration.load()
+        let current = id.flatMap(OpenAIConfiguration.load(id:))
         let dialog = NSAlert()
-        dialog.messageText = OpenAIConfiguration.name
+        dialog.messageText = id == nil ? L("Add OpenAI API") : (current?.displayName ?? OpenAIConfiguration.name)
         dialog.informativeText = L("Use a trusted OpenAI or compatible API. The key is saved locally and sent only to this site. Enter a new key if you change the address.")
-        let address = NSTextField(frame: NSRect(x: 0, y: 62, width: 320, height: 24))
+        let address = NSTextField(frame: NSRect(x: 0, y: 124, width: 320, height: 24))
         let hideAddress = current != nil && UserDefaults.standard.bool(forKey: AccountEmailPrivacy.defaultsKey)
         if hideAddress {
             address.placeholderString = L("Leave empty to keep the hidden address")
         } else {
             address.stringValue = current?.base.absoluteString ?? OpenAIConfiguration.defaultAddress
         }
-        let key = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        let key = NSSecureTextField(frame: NSRect(x: 0, y: 62, width: 320, height: 24))
         key.placeholderString = current == nil ? L("API key") : L("Leave empty to keep the current key")
-        let form = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 108))
-        for (title, field) in [(L("API base URL"), address), (L("API key"), key)] {
+        let name = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        name.placeholderString = L("Optional, e.g. OpenRouter")
+        name.stringValue = current?.label ?? ""
+        let form = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 170))
+        for (title, field) in [(L("API base URL"), address), (L("API key"), key), (L("Name (optional)"), name)] {
             let label = NSTextField(labelWithString: title)
             label.font = .systemFont(ofSize: 11)
             label.textColor = .secondaryLabelColor
@@ -360,11 +381,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             form.addSubview(field)
         }
         address.nextKeyView = key
-        key.nextKeyView = address
+        key.nextKeyView = name
+        name.nextKeyView = address
         dialog.accessoryView = form
         dialog.addButton(withTitle: L("Save"))
         dialog.addButton(withTitle: L("Cancel")).keyEquivalent = "\u{1b}"
-        if OpenAIConfiguration.isConfigured { dialog.addButton(withTitle: L("Remove key")).hasDestructiveAction = true }
+        let canRemove = id != nil && (current != nil || OpenAIConfiguration.isConfigured)
+        if canRemove { dialog.addButton(withTitle: L("Remove key")).hasDestructiveAction = true }
         dialog.window.initialFirstResponder = address
         while true {
             do {
@@ -372,14 +395,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 case .alertFirstButtonReturn:
                     let entered = address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
                     let url = hideAddress && entered.isEmpty ? current?.base.absoluteString ?? "" : entered
-                    try OpenAIConfiguration(address: url, key: key.stringValue, current: current).save()
-                case .alertThirdButtonReturn: try OpenAIConfiguration.remove()
+                    let saved: OpenAIConfiguration
+                    if let id {
+                        saved = try OpenAIConfiguration(id: current?.id ?? id, name: name.stringValue,
+                                                        address: url, key: key.stringValue, current: current)
+                    } else {
+                        saved = try OpenAIConfiguration(name: name.stringValue, address: url, key: key.stringValue)
+                    }
+                    try saved.save()
+                    store.openAIConfigurationChanged(id: saved.id)
+                case .alertThirdButtonReturn where canRemove:
+                    if let id {
+                        try OpenAIConfiguration.remove(id: id)
+                        store.openAIConfigurationChanged(id: id)
+                    }
                 default: return
                 }
-                store.openAIConfigurationChanged()
                 return
             } catch {
-                alert(OpenAIConfiguration.name, error.localizedDescription)
+                alert(dialog.messageText, error.localizedDescription)
             }
         }
     }
@@ -457,7 +491,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self, !self.isSleeping else { return }
                 self.renderTitle()
                 // API keys keep their own half-hour clock, whatever the refresh setting.
-                if !self.demo { self.store.checkAPIKeys() }
+                if !self.demo { self.store.checkAPIKeys(); self.passReminder.check(self.store.services) }
                 // The redraw above is every minute; reading files and the network follows the
                 // user's refresh setting.
                 let now = Date()
@@ -618,11 +652,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             authorize: { [weak self] in self?.authorize() },
             didAuthorize: { UserDefaults.standard.bool(forKey: Self.didAuthorizeKey) },
+            authorizationLapsed: { ClaudeAuthorization.hasLapsed() },
             refresh: { [weak self] in
                 guard let self, !self.demo else { return }
                 self.store.refresh(force: true)
                 self.store.checkAPIKeys(force: true)
             },
+            passReminder: { ResetPassReminder.isEnabled },
+            setPassReminder: { [weak self] in self?.setPassReminder($0) },
             antigravityEnabled: { AntigravityConfiguration.isEnabled },
             setAntigravityEnabled: { [weak self] on in
                 guard let self, !self.demo else { return }
@@ -635,9 +672,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             configureCommandCode: { [weak self] in self?.configureCommandCode() },
             configureGemini: { [weak self] in self?.configureGemini() },
             copyGeminiKey: { [weak self] in self?.copyGeminiKey() ?? false },
-            configureOpenAI: { [weak self] in self?.configureOpenAI() },
-            copyOpenAIKey: { [weak self] in
-                guard let self, !self.demo, let key = OpenAIConfiguration.load()?.key else { return false }
+            configureOpenAI: { [weak self] id in self?.configureOpenAI(id: id) },
+            copyOpenAIKey: { [weak self] id in
+                guard let self, !self.demo, let key = OpenAIConfiguration.load(id: id)?.key else { return false }
                 NSPasteboard.general.clearContents()
                 return NSPasteboard.general.setString(key, forType: .string)
             },
@@ -752,5 +789,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func toggleRemaining() {
         UserDefaults.standard.set(!remaining, forKey: "tinyusage.showRemaining")
         renderTitle()
+    }
+}
+
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    /// Shown while the panel is open too: macOS otherwise keeps an active app's own notifications quiet.
+    nonisolated public func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                                   willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+    nonisolated public func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                                   didReceive response: UNNotificationResponse) async {
+        await MainActor.run { showPanel() }
     }
 }

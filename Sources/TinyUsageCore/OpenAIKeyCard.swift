@@ -24,17 +24,20 @@ struct OpenAIKeyCard: View {
     let now: Date
     let copyKey: () -> Bool
     let configure: () -> Void
+    /// Checks the key again now: balance, multiplier and models.
+    var refresh: () -> Void = {}
     @State var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            APIKeyHeader(name: OpenAIConfiguration.name, iconName: "codex", keyHint: status.keyHint,
+            APIKeyHeader(name: status.displayName, iconName: "codex", keyHint: status.keyHint,
                          state: status.state, checking: checking, copyLabelText: L("Copy the API key"), copyKey: copyKey)
             HStack(spacing: 5) {
                 if !status.host.isEmpty { PrivateAccountText(value: status.host, isAddress: true) }
                 Spacer(minLength: 4)
                 Button(L("API settings"), action: configure)
                     .buttonStyle(.link).foregroundStyle(Color.accentColor)
+                refreshButton
             }
             if status.state == .working {
                 if !status.balances.isEmpty {
@@ -73,6 +76,22 @@ struct OpenAIKeyCard: View {
         .modifier(WidgetTileFrame())
         .padding(.horizontal, 12).padding(.vertical, 11)
         .modifier(PopoverCardSurface())
+    }
+
+    private var refreshButton: some View {
+        let refreshing = checking || status.state == .checking
+        return Button(action: refresh) {
+            Image(systemName: refreshing ? "hourglass" : "arrow.clockwise")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 16, height: 14)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointingHandCursor()
+        .disabled(refreshing)
+        .help(refreshing ? L("Refreshing") : L("Refresh"))
+        .accessibilityLabel(L("Refresh"))
     }
 
     private func modelsLine(updated: Bool) -> some View {

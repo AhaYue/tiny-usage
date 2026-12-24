@@ -23,6 +23,8 @@ final class UsageStore: ObservableObject {
     @Published private(set) var refreshingAgy: Set<UUID> = []
     @Published var connectingAgy = false
     private var identityCheck: Task<Void, Never>?
+    private var identityCheckedAt = Date.distantPast
+    private var identityUnknown = false
     private var accountTasks: [UUID: Task<Void, Never>] = [:]
     private var dueAccounts: Set<String> = []
     private let agyQuery: () -> AntigravityQuery?
@@ -33,18 +35,20 @@ final class UsageStore: ObservableObject {
     @Published var checkingGemini = false
     @Published var geminiBalance: GeminiKeyConfiguration.ManualBalance?
     var geminiRevision = 0
-    @Published var openAI: OpenAIStatus?
-    @Published var openAITask: Task<Void, Never>?
+    @Published var openAI: [OpenAIStatus] = []
+    @Published var checkingOpenAI: Set<String> = []
+    var openAITasks: [String: Task<Void, Never>] = [:]
 
     init(services: [ServiceStatus]? = nil, accounts: [AntigravityAccount] = [], currentAgyEmail: String? = nil,
          currentCodexID: String? = nil, agyQuery: @escaping () -> AntigravityQuery? = AntigravityQuery.installed,
          schedule: AdaptiveUsageSchedule = AdaptiveUsageSchedule(), gemini: GeminiKeyStatus? = nil,
-         geminiBalance: GeminiKeyConfiguration.ManualBalance? = nil) {
+         geminiBalance: GeminiKeyConfiguration.ManualBalance? = nil, openAI: [OpenAIStatus] = []) {
         self.geminiBalance = services == nil ? GeminiKeyConfiguration.balance() : geminiBalance
         let profiles = services == nil && AntigravityConfiguration.isEnabled ? AntigravityAccount.load() : accounts
         self.agyQuery = agyQuery
         self.schedule = schedule
         self.gemini = services == nil && GeminiKeyConfiguration.isConfigured ? GeminiKeyStatus.load() : gemini
+        self.openAI = openAI
         self.services = services ?? source.initialStatuses(accounts: profiles)
         self.antigravityAccounts = profiles
         self.currentAgyEmail = currentAgyEmail
@@ -100,8 +104,36 @@ final class UsageStore: ObservableObject {
         // Opening the panel may supersede the startup identity check. Keep scheduled work and keep
         // the last known account until `agy login --status` returns so the menu bar doesn't collapse.
         dueAccounts.formUnion(due)
-        // An inactive account can go a long time between manual reads. Hide individual
-        // windows that have reset, including those in the Claude + GPT group.
+        identityCheckedAt = Date()
+        hideResetAgyWindows()
+        identityCheck = Task {
+            let login = await agyQuery()?.loginStatus() ?? .signedOut
+            guard !Task.isCancelled else { return }
+            identityUnknown = login == .unknown
+            switch login {
+            case .signedIn(let email): currentAgyEmail = email
+            case .signedOut: currentAgyEmail = nil
+            case .unknown: break   // offline: the account known last stays in the menu bar
+            }
+            if !identityUnknown, let active = antigravityAccounts.first(where: { $0.email == currentAgyEmail && dueAccounts.contains($0.name) }) {
+                refreshAccount(active, manual: false)
+            }
+            dueAccounts.removeAll()
+        }
+    }
+
+    /// Whether a background refresh asks agy who is signed in, which is a network call of its own: when
+    /// the current account's reading is due, or now and then while no added account is the current one.
+    private func shouldCheckCurrentAgy(due: Set<String>) -> Bool {
+        let current = antigravityAccounts.first { $0.email == currentAgyEmail }
+        if let current, !due.contains(current.name) { return false }
+        let wait = current != nil || identityUnknown ? 120 : AntigravityConfiguration.minimumInterval
+        return Date().timeIntervalSince(identityCheckedAt) >= wait
+    }
+
+    /// An inactive account can go a long time between manual reads. Hide individual
+    /// windows that have reset, including those in the Claude + GPT group.
+    private func hideResetAgyWindows() {
         for account in antigravityAccounts {
             guard let index = services.firstIndex(where: account.matches) else { continue }
             let card = services[index]
@@ -111,15 +143,6 @@ final class UsageStore: ObservableObject {
                 card.models.contains(where: { ($0.resetAt ?? .distantFuture) <= now }) {
                 services[index] = account.cachedStatus()
             }
-        }
-        identityCheck = Task {
-            let email = await agyQuery()?.currentEmail()
-            guard !Task.isCancelled else { return }
-            currentAgyEmail = email
-            if let active = antigravityAccounts.first(where: { $0.email == email && dueAccounts.contains($0.name) }) {
-                refreshAccount(active, manual: false)
-            }
-            dueAccounts.removeAll()
         }
     }
 
@@ -242,7 +265,9 @@ final class UsageStore: ObservableObject {
             // Background checks follow the current CLI user. Only a manual global refresh
             // (including initial connection) requests quota for both accounts.
             let due = Set(antigravityAccounts.map(\.name)).subtracting(skip)
-            checkCurrentAgy(due: manualRefresh ? [] : due)
+            if manualRefresh { checkCurrentAgy() }
+            else if shouldCheckCurrentAgy(due: due) { checkCurrentAgy(due: due) }
+            else { hideResetAgyWindows() }
             if manualRefresh {
                 for account in antigravityAccounts where due.contains(account.name) {
                     refreshAccount(account, manual: false)
@@ -359,11 +384,14 @@ struct LiveUsageDataSource {
         let codexDirs = codexExtraAccounts(mainHome: codexMain)
         // Accounts saved by Tiny Usage (seen in ~/.codex or kept by CC Switch) that no Codex home
         // shows right now: the one CC Switch just switched away from keeps its card.
-        let owned = Set(([codexAccount(home: codexMain)?.id] + codexDirs.map { codexAccount(home: $0.dir)?.id })
-            .compactMap { $0 })
+        @Sendable func owned() -> Set<String> {
+            Set(([codexMain] + codexDirs.map(\.dir)).compactMap { codexAccount(home: $0)?.id })
+        }
         CodexAccountVault.sync(CodexAccountVault.sources(mainHome: codexMain))
-        _ = await withTimeout(seconds: 12) { await CodexAccountVault.renew(excluding: owned) }
-        let codexExtras = codexDirs + CodexAccountVault.accounts(excluding: owned)
+        await CodexAccountVault.renewIfDue(excluding: owned)
+        let codexExtras = codexDirs + CodexAccountVault.accounts(excluding: owned())
+        // A manual refresh retries endpoints that refused the login; rate limits still hold.
+        if force { await EndpointBackoff.shared.retryRejected() }
 
         return await withTaskGroup(of: [ServiceStatus].self) { group in
             group.addTask {
@@ -376,7 +404,8 @@ struct LiveUsageDataSource {
                     let other = self.claudeOtherAccountSnapshot(cliOrg: account?.org)
                     return [card] + [other].compactMap { $0 }
                 }
-                if let cards = await withTimeout(seconds: 13, operation: {
+                // Claude Code's own `/usage` may follow two failed requests, and takes a while on a slow network.
+                if let cards = await withTimeout(seconds: 28, operation: {
                     await fetchClaudeCards(userInitiated: userInitiated)
                 }) { return cards }
                 let account = Self.claudeAccount(configFile: ClaudeStatusLineHook.claudeConfigFile)

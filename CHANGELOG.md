@@ -4,6 +4,32 @@ To release: add a `## [x.y.z]` section at the top with a `### English` and a `##
 
 发布新版本时，在最上面加一节 `## [x.y.z]`，分别写 `### English` 和 `### 中文` 两个列表，再推送 `vx.y.z` 标签。这一节会成为 GitHub Release 说明，应用内更新窗口按用户语言显示对应列表。
 
+## [1.4.7-personal]
+
+### English
+
+- Add several OpenAI-compatible APIs, each with its own name, from **Settings → OpenAI API** or the `+` beside the panel's API divider. Each card has its own refresh button.
+- An update ends the Claude authorization, and the card now says so and asks you to authorize again. Reset credits read before stay on the card until they expire.
+- **Settings → Reset credit reminder** notifies you a day before an unused reset credit expires. Off by default.
+- Saved Codex accounts no longer lose their login when a renewal is slow or a proxy answers with an error page.
+- After signing in again, a manual refresh works at once instead of waiting up to 30 minutes. Rate limits still apply.
+- After the Mac wakes, Tiny Usage waits a minute for the network, and a first failed reading is retried within about two minutes. An API key that couldn't be reached is checked again after five.
+- Antigravity is read in the background at most every 10 minutes, through `agy usage` where available. Being offline no longer hides it from the menu bar, and outdated answers after a reset are ignored.
+- Claude Code's `/usage` gets more time on slow networks and also supplies per-model weekly limits.
+- Codex's local logs are read past records that carry no quota, and an unreadable API settings file is backed up before a new one is saved.
+
+### 中文
+
+- 支持添加多个 OpenAI 兼容 API，可分别命名：在 **设置 → OpenAI API** 或面板 API 分隔线旁的 `+` 添加，每张卡片可单独刷新。
+- 更新 App 后 Claude 授权会失效，现在卡片会明确提示重新授权；之前读到的重置卡会保留到各自的到期时间。
+- 新增 **设置 → 重置卡到期提醒**：未使用的重置卡到期前一天发通知，默认关闭。
+- 续期较慢或代理返回错误页时，已保存的 Codex 账号不再丢失登录。
+- 重新登录后手动刷新立即生效，不用再等最多 30 分钟；限流仍会遵守。
+- 睡眠唤醒后先等一分钟让网络恢复，首次读取失败约两分钟后重试；连不上的 API 密钥 5 分钟后重新检查。
+- Antigravity 后台最快每 10 分钟读取一次，并优先使用 `agy usage`。断网时不再从菜单栏消失，重置后偶尔返回的旧额度会被忽略。
+- Claude Code 的 `/usage` 在网络较慢时有更多等待时间，并能提供单个模型的每周额度。
+- 读取 Codex 本地日志时会跳过不带额度的记录；API 配置文件损坏时，先备份再保存新配置。
+
 ## [1.4.6-personal]
 
 ### English

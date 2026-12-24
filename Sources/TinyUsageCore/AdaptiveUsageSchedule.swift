@@ -6,6 +6,11 @@ struct AdaptiveUsageSchedule {
         var cooldown: Date?
         var interval: TimeInterval
         var fingerprint: String?
+        // Optional: entries saved by earlier versions don't have them.
+        /// The last reading didn't come through.
+        var failed: Bool?
+        /// The cooldown answers a refused login (401/403), not a rate limit.
+        var rejected: Bool?
     }
     private var entries: [String: Entry]
     private let defaults: UserDefaults
@@ -21,9 +26,11 @@ struct AdaptiveUsageSchedule {
         persist()
     }
 
+    /// A rate limit holds for everyone. A refused login only holds back the background: the user who
+    /// has just signed in again, or presses Authorize, gets through at once.
     func skipped(now: Date, manual: Bool) -> Set<String> {
         Set(entries.compactMap { name, entry in
-            if let cooldown = entry.cooldown, cooldown > now { return name }
+            if let cooldown = entry.cooldown, cooldown > now, !(manual && entry.rejected == true) { return name }
             return !manual && entry.next > now ? name : nil
         })
     }
@@ -37,16 +44,24 @@ struct AdaptiveUsageSchedule {
         let changed = previous?.fingerprint != fingerprint
         // Changed data snaps back to the floor; steady data doubles towards the ceiling. The floor
         // is the user's refresh setting, so a slow mode is never undercut by "data just changed".
-        let floor = mode.networkFloor
-        let interval = status.isAvailable && !status.isStale && changed ? floor
+        // A first failure goes back to the floor too: after a night at the ceiling, one request lost
+        // to a network that was still coming up would otherwise leave old numbers for half an hour.
+        let floor = max(mode.networkFloor, AntigravityConfiguration.owns(status.name) ? AntigravityConfiguration.minimumInterval : 0)
+        let failed = !status.isAvailable || status.isStale
+        let interval = (failed ? previous?.failed != true : changed) ? floor
             : min(max(1800, floor), max(floor, (previous?.interval ?? floor) * 2))
         var cooldown = previous?.cooldown.flatMap { $0 > now ? $0 : nil }
-        if let hint = status.cooldownHint { cooldown = hint > 0 ? now.addingTimeInterval(hint) : nil }
+        var rejected = cooldown == nil ? nil : previous?.rejected
+        if let hint = status.cooldownHint {
+            cooldown = hint > 0 ? now.addingTimeInterval(hint) : nil
+            rejected = hint > 0 ? status.loginRejected : nil
+        }
         var next = now.addingTimeInterval(interval)
         for reset in status.quotaResetDates where mode.refreshesAtReset && reset > now {
             next = min(next, reset.addingTimeInterval(2))
         }
-        entries[status.name] = Entry(next: next, cooldown: cooldown, interval: interval, fingerprint: fingerprint)
+        entries[status.name] = Entry(next: next, cooldown: cooldown, interval: interval, fingerprint: fingerprint,
+                                     failed: failed, rejected: rejected)
         persist()
     }
 
