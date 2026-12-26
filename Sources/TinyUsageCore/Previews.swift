@@ -13,6 +13,12 @@ import SwiftUI
 #Preview("面板 · 单列") {
     PanelPreview(store: PreviewFixtures.allCards(), arrangement: PanelArrangement(), columns: .one, height: nil)
 }
+#Preview("面板 · Codex 三账号轮播") {
+    PanelPreview(store: PreviewFixtures.threeCodexAccounts(), arrangement: PanelArrangement(), height: nil)
+}
+#Preview("面板 · Codex 三账号平铺") {
+    PanelPreview(store: PreviewFixtures.threeCodexAccounts(), arrangement: PanelArrangement(layouts: ["Codex": .tiled]), height: nil)
+}
 #Preview("面板 · 授权已失效") { PanelPreview(store: PreviewFixtures.store(), authorizationLapsed: true) }
 #Preview("面板 · 隐藏邮箱") { PreviewFixtures.panel(PreviewFixtures.store(), hideEmail: true) }
 #Preview("面板 · 浅色") { PreviewFixtures.panel(PreviewFixtures.store(), hideEmail: false).preferredColorScheme(.light) }
@@ -26,6 +32,19 @@ import SwiftUI
 }
 #Preview("设置 · 菜单栏只显示 Codex") {
     ScrollView { PreviewFixtures.settingsFace(menuBarProviders: [.codex]) }
+        .frame(width: PopoverMetrics.width, height: 620)
+        .background(PopoverBackdrop())
+}
+#Preview("设置 · 已取消关联") {
+    ScrollView { PreviewFixtures.settingsFace(unlinked: PreviewFixtures.unlinked) }
+        .frame(width: PopoverMetrics.width, height: 620)
+        .background(PopoverBackdrop())
+}
+#Preview("面板 · 全部取消关联") {
+    PreviewFixtures.panel(UsageStore(services: [], unlinked: PreviewFixtures.unlinked))
+}
+#Preview("设置 · 正在登录 Antigravity") {
+    ScrollView { PreviewFixtures.settingsFace(connecting: true) }
         .frame(width: PopoverMetrics.width, height: 620)
         .background(PopoverBackdrop())
 }
@@ -51,12 +70,6 @@ import SwiftUI
 #Preview("Antigravity · 未核实账号") {
     PreviewFixtures.panel(PreviewFixtures.agyAccounts(unverified: true), hideEmail: true)
 }
-#Preview("设置 · Antigravity 双账号") {
-    ScrollView {
-        SettingsFace(settings: PreviewFixtures.settings(), language: .constant(AppLanguage.current),
-                     accounts: PreviewFixtures.agyAccounts().orderedAntigravityAccounts, onBack: {})
-    }.frame(width: PopoverMetrics.width, height: 620).background(PopoverBackdrop())
-}
 #Preview("面板 · OpenCode Go") {
     PreviewFixtures.panel(PreviewFixtures.store(DemoData.services() + [PreviewFixtures.openCodeGo()]))
 }
@@ -73,12 +86,6 @@ import SwiftUI
 #Preview("Codex · 隐藏邮箱与 API 地址") { PreviewFixtures.panel(PreviewFixtures.codexAccounts(), hideEmail: true) }
 #Preview("OpenAI API · 多个 API") {
     PanelPreview(store: PreviewFixtures.openAIMultipleStore(), height: nil)
-}
-#Preview("设置 · 多个 OpenAI API") {
-    ScrollView {
-        SettingsFace(settings: PreviewFixtures.settings(), language: .constant(AppLanguage.current),
-                     openAIAPIs: PreviewFixtures.multipleOpenAI(), onBack: {})
-    }.frame(width: PopoverMetrics.width, height: 620).background(PopoverBackdrop())
 }
 #Preview("OpenAI API · 中转站倍率") { PreviewFixtures.openAICard("openai-multiplier") }
 #Preview("OpenAI API · 官方模型") { PreviewFixtures.openAICard("openai-official") }

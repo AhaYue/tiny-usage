@@ -95,6 +95,73 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertEqual(PanelGrid.moving("x", onto: "b", in: ids), ids)
     }
 
+    func testAThirdAccountTurnsAProviderIntoACarouselUnlessToldOtherwise() {
+        var arrangement = PanelArrangement()
+        XCTAssertEqual((1...4).map { arrangement.layout(family: "Codex", cards: $0) }, [.tiled, .tiled, .carousel, .carousel])
+        arrangement.layouts = ["Codex": .tiled, "Antigravity": .carousel]
+        XCTAssertEqual(arrangement.layout(family: "Codex", cards: 3), .tiled)
+        XCTAssertEqual(arrangement.layout(family: "Antigravity", cards: 2), .carousel)
+        XCTAssertEqual(arrangement.layout(family: "Antigravity", cards: 1), .tiled, "one card has no pages to turn")
+        // One provider's choice leaves the others alone.
+        XCTAssertEqual(arrangement.layout(family: PanelCardID.openAI, cards: 3), .carousel)
+    }
+
+    func testACarouselsCardsShareASizeWhateverWasPickedForEach() {
+        var arrangement = PanelArrangement(sizes: [PanelCardID.service("Codex Work"): .medium])
+        // Two a page, so the third account comes on the next one; two accounts take turns.
+        XCTAssertEqual(arrangement.carouselSize(family: "Codex", cards: 3), .small)
+        XCTAssertEqual(arrangement.carouselSize(family: "Codex", cards: 2), .medium)
+        arrangement.sizes[PanelCardID.carousel("Codex")] = .medium
+        XCTAssertEqual(arrangement.carouselSize(family: "Codex", cards: 3), .medium)
+        XCTAssertEqual(arrangement.carouselSize(family: PanelCardID.openAI, cards: 3), .small)
+    }
+
+    func testACarouselMovesAsOne() {
+        let codex: (String) -> String? = { $0.hasPrefix("codex") ? "Codex" : nil }
+        // Cards scattered by an earlier arrangement are gathered at the first one's place.
+        let units = PanelGrid.units(["claude", "codex-1", "agy", "codex-2", "codex-3"], group: codex)
+        XCTAssertEqual(units, [["claude"], ["codex-1", "codex-2", "codex-3"], ["agy"]])
+        XCTAssertEqual(PanelGrid.units(["a", "b"]) { _ in nil }, [["a"], ["b"]])
+
+        XCTAssertEqual(PanelGrid.moving("codex-3", onto: "codex-1", in: units), ["claude", "codex-3", "codex-1", "codex-2", "agy"])
+        // "Move Earlier" on the card after the carousel and "Move Later" on the carousel's last card
+        // name the neighbour in the list; both have to get past the whole carousel.
+        XCTAssertEqual(PanelGrid.moving("agy", onto: "codex-3", in: units), ["claude", "agy", "codex-1", "codex-2", "codex-3"])
+        XCTAssertEqual(PanelGrid.moving("codex-3", onto: "agy", in: units), ["claude", "agy", "codex-1", "codex-2", "codex-3"])
+        XCTAssertEqual(PanelGrid.moving("claude", onto: "codex-1", in: units), ["codex-1", "codex-2", "codex-3", "claude", "agy"])
+        XCTAssertEqual(PanelGrid.moving("gone", onto: "agy", in: units), units.flatMap { $0 })
+        // Without a carousel it is the plain move.
+        XCTAssertEqual(PanelGrid.moving("a", onto: "c", in: [["a"], ["b"], ["c"], ["d"]]), ["b", "c", "a", "d"])
+    }
+
+    func testOnlyASidewaysSwipeTurnsPages() {
+        func run(_ events: [(NSEvent.Phase, NSEvent.Phase, CGFloat, CGFloat)]) -> [SwipeTracker.Outcome] {
+            var tracker = SwipeTracker()
+            return events.enumerated().map { tracker.handle(phase: $1.0, momentum: $1.1, x: $1.2, y: $1.3, time: Double($0) * 0.01) }
+        }
+        XCTAssertEqual(run([(.mayBegin, [], 0, 0), (.began, [], -4, 1), (.changed, [], -30, 9), (.changed, [], -40, 0),
+                            (.ended, [], 0, 0), ([], .began, -20, 0), ([], .ended, 0, 0)]),
+                       [.pass, .pull(-4), .pull(-34), .pull(-74), .end(-74), .ignore, .ignore])
+        // Begun up or down it stays the panel's, however it goes on, and so does its momentum.
+        XCTAssertEqual(run([(.began, [], 1, -5), (.changed, [], -30, -2), (.ended, [], 0, 0), ([], .changed, -9, -8)]),
+                       [.pass, .pass, .pass, .pass])
+        // Some swipes begin with an event that hasn't moved yet.
+        XCTAssertEqual(run([(.began, [], 0, 0), (.changed, [], 6, 0), (.cancelled, [], 0, 0)]), [.pass, .pull(6), .end(0)])
+        // A sideways wheel sends a burst for one turn of the finger; an upright one is the panel's.
+        XCTAssertEqual(run([([], [], -1, 0), ([], [], -3, 0), ([], [], 0, -3)]), [.step(1), .ignore, .pass])
+    }
+
+    func testAnArrangementSavedBeforeCarouselsStillLoads() {
+        let old = #"{"order":["service:Codex"],"sizes":{"service:Claude":"small"}}"#
+        let loaded = PanelArrangement(rawValue: old)
+        XCTAssertEqual(loaded, PanelArrangement(order: ["service:Codex"], sizes: ["service:Claude": .small]))
+        XCTAssertEqual(loaded?.rawValue, old)
+        let picked = PanelArrangement(layouts: ["Codex": .carousel])
+        XCTAssertEqual(PanelArrangement(rawValue: picked.rawValue), picked)
+        XCTAssertFalse(picked.isDefault)
+        XCTAssertNotEqual(picked, PanelArrangement())
+    }
+
     func testTheArrangementSurvivesDefaults() {
         let arrangement = PanelArrangement(order: [PanelCardID.service("Codex Work"), PanelCardID.openAI],
                                            sizes: [PanelCardID.service("Claude"): .small])

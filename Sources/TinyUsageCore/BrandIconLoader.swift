@@ -12,6 +12,15 @@ enum BrandIconLoader {
         images[name] = image
         return image
     }
+
+    /// A menu item draws an image at the image's own size, so this copy is as big as a menu's symbols.
+    static func menuImage(named name: String) -> NSImage? {
+        guard let image = image(named: name)?.copy() as? NSImage, image.size.width > 0, image.size.height > 0 else { return nil }
+        let scale = 15 / max(image.size.width, image.size.height)
+        image.size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+        image.isTemplate = true
+        return image
+    }
 }
 
 /// The shipped .app flattens resources into Contents/Resources (Bundle.main). A bare `swift build`

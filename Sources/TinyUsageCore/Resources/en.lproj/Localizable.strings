@@ -158,7 +158,6 @@
 "The config changed. Try again." = "The config changed. Try again.";
 /* CLI quota and OpenCode Go */
 "Claude Code /usage" = "Claude Code /usage";
-"Manage the key for Go quotas." = "Manage the key for Go quotas.";
 "Configure OpenCode Go" = "Configure OpenCode Go";
 "Use the key already connected in OpenCode, or enter a personal key from the Go subscription’s workspace." = "Use the key already connected in OpenCode, or enter a personal key from the Go subscription’s workspace.";
 "Use OpenCode key" = "Use OpenCode key";
@@ -181,12 +180,9 @@
 
 /* Antigravity */
 "agy didn't confirm the private login folder. Sign-in stopped." = "agy didn't confirm the private login folder. Sign-in stopped.";
-"Each account refreshes separately." = "Each account refreshes separately.";
-"Disconnect account" = "Disconnect account";
 "Cancel sign-in" = "Cancel sign-in";
 "Add Antigravity account" = "Add Antigravity account";
 "Complete sign-in in your browser." = "Complete sign-in in your browser.";
-"Sign in separately to check quotas." = "Sign in separately to check quotas.";
 "Current in agy" = "Current in agy";
 "Refresh account" = "Refresh account";
 "Account unverified. Reconnect in Settings." = "Account unverified. Reconnect in Settings.";
@@ -197,8 +193,6 @@
 "Couldn't verify that the private agy profile is signed out. Try again." = "Couldn't verify that the private agy profile is signed out. Try again.";
 "This account is already connected. Choose a different Google account." = "This account is already connected. Choose a different Google account.";
 "Couldn't verify the separate sign-in. Please try again." = "Couldn't verify the separate sign-in. Please try again.";
-"Delete this login and its cached usage from Tiny Usage? Other apps stay signed in." = "Delete this login and its cached usage from Tiny Usage? Other apps stay signed in.";
-"Reads local app or agy CLI quota." = "Reads local app or agy CLI quota.";
 "Antigravity app" = "Antigravity app";
 "Antigravity CLI" = "Antigravity CLI";
 "Install Antigravity or agy CLI to read quota." = "Install Antigravity or agy CLI to read quota.";
@@ -209,7 +203,6 @@
 "Gemini API key" = "Gemini API key";
 "Remove key" = "Remove key";
 "Open AI Studio" = "Open AI Studio";
-"Checks the key every 30 minutes." = "Checks the key every 30 minutes.";
 "Enter a Gemini API key" = "Enter a Gemini API key";
 "Couldn't save the Gemini API key" = "Couldn't save the Gemini API key";
 "Couldn't remove the Gemini API key" = "Couldn't remove the Gemini API key";
@@ -247,7 +240,6 @@
 "Use the key Command Code CLI saved when you signed in, or enter one of your own. Reading usage spends no credits." = "Use the key Command Code CLI saved when you signed in, or enter one of your own. Reading usage spends no credits.";
 "Use CLI key" = "Use CLI key";
 "The key stays in Tiny Usage’s data folder, readable only by your account." = "The key stays in Tiny Usage’s data folder, readable only by your account.";
-"Reads the Command Code CLI key or your own." = "Reads the Command Code CLI key or your own.";
 "Credits" = "Credits";
 "Credits left" = "Credits left";
 "Purchased credits" = "Purchased credits";
@@ -256,7 +248,6 @@
 "Credits %@ used" = "Credits %@ used";
 
 /* OpenAI-compatible API */
-"Models and balance for OpenAI or a relay." = "Models and balance for OpenAI or a relay.";
 "Use a trusted OpenAI or compatible API. The key is saved locally and sent only to this site. Enter a new key if you change the address." = "Use a trusted OpenAI or compatible API. The key is saved locally and sent only to this site. Enter a new key if you change the address.";
 "API base URL" = "API base URL";
 "Enter an HTTPS base URL without credentials, a query or a fragment." = "Enter an HTTPS base URL without credentials, a query or a fragment.";
@@ -295,3 +286,37 @@
 "Every card full width." = "Every card full width.";
 "Always the wide panel." = "Always the wide panel.";
 "Current" = "Current";
+
+/* Unlinking accounts */
+"Edit Account…" = "Edit Account…";
+"Unlink Account…" = "Unlink Account…";
+"Unlink" = "Unlink";
+"Unlink %@?" = "Unlink %@?";
+"Tiny Usage deletes the key it saved." = "Tiny Usage deletes the key it saved.";
+"Tiny Usage deletes its separate login for this account and the cached usage." = "Tiny Usage deletes its separate login for this account and the cached usage.";
+"Tiny Usage stops reading this account and deletes its cached usage." = "Tiny Usage stops reading this account and deletes its cached usage.";
+"The original account isn't changed, and other apps stay signed in." = "The original account isn't changed, and other apps stay signed in.";
+"Only Tiny Usage still has this login. To link it again, sign in to Codex with this account first." = "Only Tiny Usage still has this login. To link it again, sign in to Codex with this account first.";
+"All accounts are unlinked." = "All accounts are unlinked.";
+"You can link it again from “Add account” in Settings." = "You can link it again from “Add account” in Settings.";
+"Accounts" = "Accounts";
+"Edit or unlink." = "Edit or unlink.";
+"%lld linked" = "%lld linked";
+"Add account" = "Add account";
+"Choose" = "Choose";
+"Link again" = "Link again";
+"Antigravity (separate sign-in)…" = "Antigravity (separate sign-in)…";
+"Add %@ account" = "Add %@ account";
+"Copy Command" = "Copy Command";
+"Sign in to Claude Code with this command in Terminal, then refresh the panel." = "Sign in to Claude Code with this command in Terminal, then refresh the panel.";
+"Sign in to Codex with this command in Terminal, then refresh the panel." = "Sign in to Codex with this command in Terminal, then refresh the panel.";
+"Another account needs its own config folder. Your current login stays as it is. Sign in with this command in Terminal, then choose “%@” in Settings to read its quota." = "Another account needs its own config folder. Your current login stays as it is. Sign in with this command in Terminal, then choose “%@” in Settings to read its quota.";
+"Sign in to the other account with this command in Terminal. Codex switches to it, and the current account keeps its card here." = "Sign in to the other account with this command in Terminal. Codex switches to it, and the current account keeps its card here.";
+
+/* Carousel */
+"%@ accounts" = "%@ accounts";
+"Tiled" = "Tiled";
+"Carousel" = "Carousel";
+"Previous page" = "Previous page";
+"Next page" = "Next page";
+"Page %lld of %lld" = "Page %lld of %lld";

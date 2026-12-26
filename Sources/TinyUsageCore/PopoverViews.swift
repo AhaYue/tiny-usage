@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct PopoverView: View {
     @ObservedObject var store: UsageStore
@@ -18,11 +17,14 @@ struct PopoverView: View {
     /// Previews pin the widget sizes and order and the columns instead of reading the saved settings.
     var arrangementOverride: PanelArrangement? = nil
     var columnsOverride: PanelColumns? = nil
+    /// Previews open a provider's carousel on a later page.
+    var startPages: [String: Int] = [:]
     @AppStorage(PanelArrangement.defaultsKey) private var savedArrangement = PanelArrangement()
     @AppStorage(PanelColumns.defaultsKey) private var columnsSetting = PanelColumns.auto.rawValue
-    /// The card being dragged, and the card it would land on: a drop moves it into that card's place.
-    @State private var dragging: String?
-    @State private var dropTarget: String?
+    @State private var cardDrag = CardDrag()
+    /// The page each provider's carousel is on. Gone with the panel, so it opens on the first page,
+    /// where the current account is.
+    @State private var carouselPages: [String: Int] = [:]
     @AppStorage(AppLanguage.defaultsKey) private var language = AppLanguage.system
     @AppStorage(AccountEmailPrivacy.defaultsKey) private var hideAccountEmail = false
     @Environment(\.hideAccountEmailOverride) private var hideAccountEmailOverride
@@ -60,8 +62,8 @@ struct PopoverView: View {
                         .opacity(showingSettings ? 0 : 1)
                         .allowsHitTesting(!showingSettings)
                     ScrollView(showsIndicators: false) {
-                        SettingsFace(settings: settings, language: $language, accounts: store.orderedAntigravityAccounts,
-                                     openAIAPIs: store.openAI, connecting: store.connectingAgy, onBack: { flip() })
+                        SettingsFace(settings: settings, language: $language, accounts: store.linkedAccounts,
+                                     unlinked: store.unlinked, connecting: store.connectingAgy, onBack: { flip() })
                             .measuringHeight { settingsHeight = $0; reportHeight() }
                     }
                     .opacity(showingSettings ? 1 : 0)
@@ -84,7 +86,7 @@ struct PopoverView: View {
     private var arrangement: PanelArrangement { arrangementOverride ?? savedArrangement }
     private var columns: PanelColumns { columnsOverride ?? PanelColumns(rawValue: columnsSetting) ?? .auto }
 
-    private var anySmall: Bool { widgetSizes(cardItems).values.contains(.small) }
+    private var anySmall: Bool { widgetSizes(orderedCards, twoColumns: true).values.contains(.small) }
 
     /// Two columns only for the cards: the settings keep the one-column width they're written for.
     private var panelWidth: CGFloat {
@@ -168,7 +170,7 @@ struct PopoverView: View {
         .padding(.bottom, 8)
     }
 
-    private static func supported(_ service: ServiceStatus) -> Bool {
+    static func supported(_ service: ServiceStatus) -> Bool {
         service.name == "Claude" || service.name.hasPrefix("Claude ") ||
         service.name == "Codex" || service.name.hasPrefix("Codex ") ||
         service.iconName == AntigravityConfiguration.iconName ||
@@ -191,18 +193,13 @@ struct PopoverView: View {
     /// reading instead of the card vanishing.
     @ViewBuilder
     private func contentView(now: Date) -> some View {
-        let items = cardItems
-        if !items.isEmpty {
+        let ordered = orderedCards
+        if !ordered.isEmpty {
             // Each provider is its own card — the card border carries the hierarchy, so there are
             // no dividers or rails between them (design v2.9). The API keys are a different kind of
             // card, so they keep their own section below, and cards move only within their section.
-            let ordered = PanelGrid.ordered(items.map(\.id), saved: arrangement.order)
-                .compactMap { id in items.first { $0.id == id } }
             let accounts = ordered.filter { !$0.isAPI }, apis = ordered.filter(\.isAPI)
-            let picked = widgetSizes(items)
-            // A narrow panel is the classic one: every card the whole width, whatever its size.
-            let sizes = columns.showsTwoColumns(anySmall: picked.values.contains(.small), width: containerWidth)
-                ? picked : picked.mapValues { _ in .medium }
+            let sizes = widgetSizes(ordered, twoColumns: columns.showsTwoColumns(anySmall: anySmall, width: containerWidth))
             VStack(spacing: Self.cardSpacing) {
                 if !accounts.isEmpty { grid(accounts, sizes: sizes, now: now) }
                 if !apis.isEmpty {
@@ -213,6 +210,14 @@ struct PopoverView: View {
                 }
             }
             .animation(.snappy(duration: 0.25), value: arrangement)
+            .overlay(alignment: .topLeading) {
+                if let item = ordered.first(where: { $0.id == cardDrag.lifted }) {
+                    LiftedCard(drag: cardDrag) { card(item, now: now) }
+                        .environment(\.widgetSize, sizes[item.id] ?? .medium)
+                        .environment(\.onCarouselPage, true)
+                }
+            }
+            .coordinateSpace(.named(CardDrag.space))
             .padding([.top, .horizontal], PopoverMetrics.cardInset)
             .padding(.bottom, 5)
         } else if store.isRefreshing {
@@ -235,16 +240,46 @@ struct PopoverView: View {
         return items
     }
 
+    /// The cards in the order they're shown: the default one with the user's moves on top.
+    private var orderedCards: [PanelCard] {
+        let items = cardItems
+        return PanelGrid.ordered(items.map(\.id), saved: arrangement.order).compactMap { id in items.first { $0.id == id } }
+    }
+
     /// Each card's size: the one picked from its context menu, else small when its provider shows
     /// more than one card. A card waiting on the user (setup, recovery steps, a key to change) takes
-    /// the whole row whatever was picked: its instructions and buttons don't fit half a row.
-    private func widgetSizes(_ items: [PanelCard]) -> [String: WidgetSize] {
-        let resizable = items.filter { !needsWholeRow($0) }
-        var sizes = Dictionary(items.map { ($0.id, WidgetSize.medium) }, uniquingKeysWith: { first, _ in first })
+    /// the whole row whatever was picked: its instructions and buttons don't fit half a row. Without
+    /// two columns the panel is the classic one: every card the whole width, whatever its size.
+    private func widgetSizes(_ ordered: [PanelCard], twoColumns: Bool) -> [String: WidgetSize] {
+        var sizes = Dictionary(ordered.map { ($0.id, WidgetSize.medium) }, uniquingKeysWith: { first, _ in first })
+        guard twoColumns else { return sizes }
+        let resizable = ordered.filter { !needsWholeRow($0) }
         for (item, size) in zip(resizable, PanelGrid.defaultSizes(families: resizable.map(\.family))) {
             sizes[item.id] = arrangement.sizes[item.id] ?? size
         }
+        for (family, cards) in Dictionary(grouping: ordered, by: \.family) where isCarousel(cards) {
+            let size = arrangement.carouselSize(family: family, cards: cards.count)
+            for card in cards where !needsWholeRow(card) { sizes[card.id] = size }
+            // Alone on its page, a card has the whole row.
+            for page in pages(cards, sizes: sizes) where page.count == 1 { sizes[page[0].id] = .medium }
+        }
         return sizes
+    }
+
+    /// Whether `cards`, all of one provider, are shown a page at a time.
+    private func isCarousel(_ cards: [PanelCard]) -> Bool {
+        cards.first.map { arrangement.layout(family: $0.family, cards: cards.count) == .carousel } ?? false
+    }
+
+    /// One provider's cards by the row, which is what a page of its carousel holds.
+    private func pages(_ cards: [PanelCard], sizes: [String: WidgetSize]) -> [[PanelCard]] {
+        PanelGrid.rows(cards.map { sizes[$0.id] ?? .medium }).map { row in row.map { cards[$0] } }
+    }
+
+    /// A section's cards as they move about: each by itself, a carousel's as one.
+    private func units(_ section: [PanelCard]) -> [[PanelCard]] {
+        let carousels = Set(Dictionary(grouping: section, by: \.family).filter { isCarousel($0.value) }.keys)
+        return PanelGrid.units(section) { carousels.contains($0.family) ? $0.family : nil }
     }
 
     private func needsWholeRow(_ item: PanelCard) -> Bool {
@@ -260,84 +295,105 @@ struct PopoverView: View {
 
     /// One section of the panel, as widgets.
     private func grid(_ section: [PanelCard], sizes: [String: WidgetSize], now: Date) -> some View {
-        WidgetGridLayout(spacing: Self.cardSpacing) {
-            ForEach(section) { item in
-                let size = sizes[item.id] ?? .medium
-                tile(item, in: section, size: size, now: now)
-                    .widgetSize(size)
+        let units = units(section)
+        return WidgetGridLayout(spacing: Self.cardSpacing) {
+            ForEach(units, id: \.unitID) { unit in
+                if unit.count > 1 {
+                    carousel(unit, in: units, sizes: sizes, now: now)
+                        .widgetSize(.medium)
+                } else {
+                    sizedTile(unit[0], in: units, sizes: sizes, now: now)
+                }
             }
         }
     }
 
-    /// A card with what the grid adds to it: a context menu for its size and place, and dragging it
-    /// onto another card of its section to take that card's place.
-    private func tile(_ item: PanelCard, in section: [PanelCard], size: WidgetSize, now: Date) -> some View {
-        let targeted = dropTarget == item.id && dragging != item.id && section.contains { $0.id == dragging }
-        return card(item, now: now)
+    /// One provider's cards a page at a time, a page being what one row of the panel holds.
+    private func carousel(_ cards: [PanelCard], in units: [[PanelCard]], sizes: [String: WidgetSize], now: Date) -> some View {
+        let pages = pages(cards, sizes: sizes), family = cards[0].family
+        return CardCarousel(count: pages.count,
+                            width: max(PopoverMetrics.width, containerWidth) - 2 * PopoverMetrics.cardInset,
+                            spacing: Self.cardSpacing, takesSwipes: !showingSettings,
+                            page: Binding(get: { min(carouselPages[family] ?? startPages[family] ?? 0, pages.count - 1) },
+                                          set: { carouselPages[family] = $0 })) { index in
+            WidgetGridLayout(spacing: Self.cardSpacing, fillsHeight: true) {
+                ForEach(pages[index]) { sizedTile($0, in: units, sizes: sizes, now: now) }
+            }
+        }
+    }
+
+    private func sizedTile(_ item: PanelCard, in units: [[PanelCard]], sizes: [String: WidgetSize], now: Date) -> some View {
+        let size = sizes[item.id] ?? .medium
+        return tile(item, in: units, sizes: sizes, now: now)
+            .widgetSize(size)
+    }
+
+    /// A card with what the grid adds to it: a context menu for its size and place, and holding it to
+    /// carry it onto another card of its section, whose place it takes.
+    private func tile(_ item: PanelCard, in units: [[PanelCard]], sizes: [String: WidgetSize], now: Date) -> some View {
+        card(item, now: now)
             .overlay {
                 RoundedRectangle(cornerRadius: PopoverMetrics.cardCornerRadius, style: .continuous)
                     .strokeBorder(Color.accentColor, lineWidth: 2)
-                    .opacity(targeted ? 1 : 0)
+                    .opacity(cardDrag.target == item.id ? 1 : 0)
                     .allowsHitTesting(false)
             }
-            .contextMenu { widgetMenu(item, in: section, size: size) }
-            .onDrag {
-                dragging = item.id
-                return NSItemProvider(object: item.id as NSString)
-            }
-            .onDrop(of: [.text], isTargeted: Binding(get: { dropTarget == item.id }, set: { over in
-                if over { dropTarget = item.id } else if dropTarget == item.id { dropTarget = nil }
-            })) { _ in
-                defer { dragging = nil; dropTarget = nil }
-                // Only a card from this section: anything else dragged in (text from another app) is ignored.
-                guard let dragging, dragging != item.id, section.contains(where: { $0.id == dragging }) else { return false }
-                reorder(section, moving: dragging, onto: item.id)
-                return true
-            }
+            .contextMenu { widgetMenu(item, in: units, sizes: sizes) }
+            .modifier(CardPress(id: item.id, drag: cardDrag, others: Set(units.joined().map(\.id)), width: containerWidth) {
+                reorder(units, moving: item.id, onto: $0)
+            })
     }
 
     @ViewBuilder
-    private func widgetMenu(_ item: PanelCard, in section: [PanelCard], size: WidgetSize) -> some View {
+    private func widgetMenu(_ item: PanelCard, in units: [[PanelCard]], sizes: [String: WidgetSize]) -> some View {
+        let section = units.flatMap { $0 }
         let index = section.firstIndex { $0.id == item.id } ?? 0
+        let siblings = section.filter { $0.family == item.family }
+        let paged = isCarousel(siblings)
+        // A carousel's cards share one size.
+        let sizeKey = paged ? PanelCardID.carousel(item.family) : item.id
+        let size = paged ? arrangement.carouselSize(family: item.family, cards: siblings.count) : sizes[item.id] ?? .medium
         // Pinned to one column, a size would change nothing on screen, so it isn't offered.
         if columns != .one {
-            Picker(L("Widget size"), selection: Binding(get: { size }, set: { savedArrangement.sizes[item.id] = $0 })) {
+            Picker(L("Widget size"), selection: Binding(get: { size }, set: { savedArrangement.sizes[sizeKey] = $0 })) {
                 ForEach(WidgetSize.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             .pickerStyle(.inline)
             Divider()
         }
-        Button(L("Move Earlier")) { reorder(section, moving: item.id, onto: section[index - 1].id) }
-            .disabled(index == 0)
-        Button(L("Move Later")) { reorder(section, moving: item.id, onto: section[index + 1].id) }
-            .disabled(index >= section.count - 1)
-        if let configure = apiSettings(item) {
+        // One choice for the whole provider.
+        if siblings.count > 1 {
+            Picker(L("\(item.familyTitle) accounts"),
+                   selection: Binding(get: { paged ? AccountLayout.carousel : .tiled },
+                                      set: { savedArrangement.layouts[item.family] = $0 })) {
+                ForEach(AccountLayout.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.inline)
             Divider()
-            Button(L("API settings"), action: configure)
+        }
+        Button(L("Move Earlier")) { reorder(units, moving: item.id, onto: section[index - 1].id) }
+            .disabled(index == 0)
+        Button(L("Move Later")) { reorder(units, moving: item.id, onto: section[index + 1].id) }
+            .disabled(index >= section.count - 1)
+        Button(L("Reset Layout")) { savedArrangement = PanelArrangement() }
+            .disabled(arrangement.isDefault)
+        Divider()
+        if let configure = settings.keySettings(item) {
+            Button(item.isAPI ? L("API settings") : L("Edit Account…"), action: configure)
             if case .openAI = item {
                 Button(L("Add OpenAI API")) { settings.configureOpenAI(nil) }
             }
         }
-        Divider()
-        Button(L("Reset Layout")) { savedArrangement = PanelArrangement() }
-            .disabled(arrangement.isDefault)
+        Button(L("Unlink Account…"), role: .destructive) { settings.unlink(item) }
     }
 
     /// Saves the new order of one section; the other section keeps its own.
-    private func reorder(_ section: [PanelCard], moving id: String, onto target: String) {
-        let moved = PanelGrid.moving(id, onto: target, in: section.map(\.id))
+    private func reorder(_ units: [[PanelCard]], moving id: String, onto target: String) {
+        let moved = PanelGrid.moving(id, onto: target, in: units.map { $0.map(\.id) })
         let members = Set(moved)
         var next = moved.makeIterator()
         savedArrangement.order = PanelGrid.ordered(cardItems.map(\.id), saved: arrangement.order)
             .map { members.contains($0) ? next.next() ?? $0 : $0 }
-    }
-
-    private func apiSettings(_ item: PanelCard) -> (() -> Void)? {
-        switch item {
-        case let .openAI(status): { settings.configureOpenAI(status.id) }
-        case .gemini: settings.configureGemini
-        case .service: nil
-        }
     }
 
     @ViewBuilder
@@ -420,12 +476,16 @@ struct PopoverView: View {
             Image(systemName: "gauge.with.dots.needle.0percent")
                 .font(.system(size: 38, weight: .regular))
                 .foregroundStyle(.secondary)
-            Text(L("No Claude or Codex usage data yet"))
+            Text(store.unlinked.isEmpty ? L("No Claude or Codex usage data yet") : L("All accounts are unlinked."))
                 .font(.system(size: 13, weight: .regular))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Button(L("Refresh"), action: settings.refresh)
-                .disabled(store.isRefreshing)
+            if store.unlinked.isEmpty {
+                Button(L("Refresh"), action: settings.refresh)
+                    .disabled(store.isRefreshing)
+            } else {
+                Button(L("Settings")) { flip() }
+            }
         }
         .frame(maxWidth: .infinity)
         .frame(minHeight: PopoverMetrics.placeholderHeight)
@@ -460,10 +520,17 @@ struct PopoverSettings {
     var refresh: () -> Void
     var passReminder: () -> Bool = { false }
     var setPassReminder: (Bool) -> Void = { _ in }
-    var antigravityEnabled: () -> Bool = { false }
-    var setAntigravityEnabled: (Bool) -> Void = { _ in }
+    /// The optional services turned on (Antigravity, OpenCode Go, Command Code), with or without a reading.
+    var connected: () -> Set<String> = { [] }
+    /// Explains how to sign in to another Claude or Codex account.
+    var addLogin: (AddLoginGuide.Provider) -> Void = { _ in }
+    /// Reads the login the Antigravity app or agy already has.
+    var enableAntigravity: () -> Void = {}
+    /// Signs in to a separate account, or cancels the sign-in under way.
     var connectAgy: () -> Void = {}
-    var disconnectAgy: (AntigravityAccount) -> Void = { _ in }
+    /// Asks first, then takes the card's account off the panel. The account itself is never changed.
+    var unlink: (PanelCard) -> Void = { _ in }
+    var relink: (UnlinkedAccount) -> Void = { _ in }
     var configureOpenCodeGo: () -> Void = {}
     var configureCommandCode: () -> Void = {}
     var configureGemini: () -> Void = {}
@@ -477,6 +544,20 @@ struct PopoverSettings {
     var canCheckForUpdates: Bool = false
     var checkForUpdates: () -> Void = {}
     var quit: () -> Void
+
+    /// The dialog that changes a card's key. A login (Claude, Codex, Antigravity) has nothing to edit here.
+    func keySettings(_ item: PanelCard) -> (() -> Void)? {
+        switch item {
+        case let .openAI(status): { configureOpenAI(status.id) }
+        case .gemini: configureGemini
+        case let .service(service):
+            switch service.name {
+            case OpenCodeGoConfiguration.name: configureOpenCodeGo
+            case CommandCodeConfiguration.name: configureCommandCode
+            default: nil
+            }
+        }
+    }
 }
 
 /// The back of the card: every setting in one list, the way a menu-bar app's settings should read
@@ -486,8 +567,9 @@ struct SettingsFace: View {
     let settings: PopoverSettings
     @Binding var language: AppLanguage
     @AppStorage(AccountEmailPrivacy.defaultsKey) private var hideAccountEmail = false
-    let accounts: [AntigravityAccount]
-    let openAIAPIs: [OpenAIStatus]
+    /// The linked accounts, given the optional services that are on.
+    let accounts: @MainActor (Set<String>) -> [PanelCard]
+    let unlinked: [UnlinkedAccount]
     let connecting: Bool
     let onBack: () -> Void
 
@@ -503,10 +585,10 @@ struct SettingsFace: View {
     private var columns: PanelColumns { PanelColumns(rawValue: columnsSetting) ?? .auto }
 
     init(settings: PopoverSettings, language: Binding<AppLanguage>, editingColor: QuotaLevel? = nil,
-         accounts: [AntigravityAccount] = [], openAIAPIs: [OpenAIStatus] = [], connecting: Bool = false,
-         onBack: @escaping () -> Void) {
+         accounts: @escaping @MainActor (Set<String>) -> [PanelCard] = { _ in [] },
+         unlinked: [UnlinkedAccount] = [], connecting: Bool = false, onBack: @escaping () -> Void) {
         self.accounts = accounts
-        self.openAIAPIs = openAIAPIs
+        self.unlinked = unlinked
         self.connecting = connecting
         self.settings = settings
         _language = language
@@ -522,7 +604,7 @@ struct SettingsFace: View {
         var menuBarProviders = MenuBarProvider.all
         var refreshMode = 0
         var passReminder = false
-        var antigravityEnabled = false
+        var connected: Set<String> = []
     }
 
     private func reload() {
@@ -533,7 +615,7 @@ struct SettingsFace: View {
                       menuBarProviders: settings.menuBarProviders(),
                       refreshMode: settings.refreshMode(),
                       passReminder: settings.passReminder(),
-                      antigravityEnabled: settings.antigravityEnabled())
+                      connected: settings.connected())
     }
 
     var body: some View {
@@ -541,6 +623,7 @@ struct SettingsFace: View {
             BrandingHeader(onGear: onBack, closing: true)
 
             VStack(spacing: 0) {
+                accountRows
                 menuBarProvidersRow
                 pickerRow("menubar.rectangle", L("Menu bar"), nil,
                           selection: Binding(get: { flags.menuStyle }, set: { settings.setMenuStyle($0); reload() }),
@@ -562,43 +645,6 @@ struct SettingsFace: View {
                 row("key", L("Authorize reset credits"), L("Queries Claude reset credits and the full quota."), action: settings.authorize)
                 switchRow("bell", L("Reset credit reminder"), L("Notifies you a day before one expires."),
                           isOn: flags.passReminder) { settings.setPassReminder($0) }
-                switchRow(AntigravityConfiguration.iconName, AntigravityConfiguration.name,
-                          accounts.isEmpty ? L("Reads local app or agy CLI quota.") : L("Each account refreshes separately."), brandIcon: true,
-                          isOn: flags.antigravityEnabled) { settings.setAntigravityEnabled($0) }
-                    .disabled(connecting)
-                if flags.antigravityEnabled {
-                    ForEach(accounts) { account in
-                        row("person.crop.circle.badge.minus", L("Disconnect account"),
-                            AccountEmailPrivacy.displayText(for: account.email, hidden: hideAccountEmail),
-                            hoverID: account.id.uuidString, action: { settings.disconnectAgy(account) })
-                            .disabled(connecting)
-                    }
-                    if accounts.count < 2 {
-                        row(connecting ? "xmark.circle" : "person.crop.circle.badge.plus",
-                            connecting ? L("Cancel sign-in") : L("Add Antigravity account"),
-                            connecting ? L("Complete sign-in in your browser.") : L("Sign in separately to check quotas."),
-                            action: settings.connectAgy)
-                    }
-                }
-                row(OpenCodeGoConfiguration.iconName, OpenCodeGoConfiguration.name, L("Manage the key for Go quotas."), brandIcon: true,
-                    action: settings.configureOpenCodeGo)
-                row(CommandCodeConfiguration.iconName, CommandCodeConfiguration.name, L("Reads the Command Code CLI key or your own."),
-                    brandIcon: true, action: settings.configureCommandCode)
-                if openAIAPIs.isEmpty {
-                    row("codex", OpenAIConfiguration.name, L("Models and balance for OpenAI or a relay."),
-                        brandIcon: true, action: { settings.configureOpenAI(nil) })
-                } else {
-                    ForEach(openAIAPIs) { api in
-                        row("codex", api.displayName, openAISubtitle(api),
-                            brandIcon: true, hoverID: "openai:\(api.id)",
-                            action: { settings.configureOpenAI(api.id) })
-                    }
-                    row("plus.circle", L("Add OpenAI API"), L("Models and balance for OpenAI or a relay."),
-                        action: { settings.configureOpenAI(nil) })
-                }
-                row(GeminiKeyConfiguration.iconName, GeminiKeyConfiguration.name, L("Checks the key every 30 minutes."),
-                    brandIcon: true, action: settings.configureGemini)
-
                 switchRow("power", L("Launch at login"), L("Opens Tiny Usage after you log in."),
                           isOn: flags.launchAtLogin) { _ in settings.toggleLaunchAtLogin() }
                 pickerRow("globe", L("Language"), nil, selection: $language,
@@ -621,10 +667,24 @@ struct SettingsFace: View {
         .onAppear(perform: reload)
     }
 
-    private func openAISubtitle(_ api: OpenAIStatus) -> String {
-        if api.state == .unreadable { return L("Enter the key again once.") }
-        let host = api.host.isEmpty ? "" : (hideAccountEmail ? AccountEmailPrivacy.maskedText : api.host)
-        return [host, api.keyHint].filter { !$0.isEmpty }.joined(separator: " · ")
+    /// Two rows however many accounts there are: the linked ones in one menu, the kinds to add in another.
+    @ViewBuilder
+    private var accountRows: some View {
+        let linked = accounts(flags.connected)
+        controlRow("person.crop.circle", L("Accounts"), L("Edit or unlink.")) {
+            LinkedAccountsMenu(accounts: linked, settings: settings, hideEmail: hideAccountEmail, connecting: connecting)
+        }
+        controlRow("person.crop.circle.badge.plus", L("Add account"),
+                   connecting ? L("Complete sign-in in your browser.") : nil) {
+            if connecting {
+                Button(L("Cancel sign-in"), action: settings.connectAgy)
+            } else {
+                AddAccountMenu(accounts: linked, unlinked: unlinked,
+                               antigravityOn: flags.connected.contains(AntigravityConfiguration.name),
+                               turnOnAntigravity: { settings.enableAntigravity(); reload() },
+                               settings: settings, hideEmail: hideAccountEmail)
+            }
+        }
     }
 
     private var menuBarColorsRow: some View {
@@ -723,6 +783,18 @@ struct SettingsFace: View {
     /// with the current value on the right — the choices are visible, not hidden behind clicks.
     private func pickerRow<Value: Hashable>(_ symbol: String, _ title: String, _ subtitle: String?,
                                            selection: Binding<Value>, options: [(Value, String)]) -> some View {
+        controlRow(symbol, title, subtitle) {
+            Picker(title, selection: selection) {
+                ForEach(options, id: \.0) { Text($0.1).tag($0.0) }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+        }
+    }
+
+    /// A title and what it means on the left, a small control on the right.
+    private func controlRow(_ symbol: String, _ title: String, _ subtitle: String?,
+                            @ViewBuilder control: () -> some View) -> some View {
         HStack(spacing: 11) {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .light))
@@ -743,13 +815,9 @@ struct SettingsFace: View {
             // Without this the spacer takes half the row and longer (English) text wraps early.
             .layoutPriority(1)
             Spacer(minLength: 8)
-            Picker(title, selection: selection) {
-                ForEach(options, id: \.0) { Text($0.1).tag($0.0) }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-            .controlSize(.small)
-            .fixedSize()
+            control()
+                .controlSize(.small)
+                .fixedSize()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -758,16 +826,10 @@ struct SettingsFace: View {
 
     /// An on/off setting: same layout as the picker rows, a system switch on the right.
     private func switchRow(_ symbol: String, _ title: String, _ subtitle: String?,
-                           brandIcon: Bool = false, isOn: Bool, set: @escaping (Bool) -> Void) -> some View {
+                           isOn: Bool, set: @escaping (Bool) -> Void) -> some View {
         HStack(spacing: 11) {
-            Group {
-                if brandIcon {
-                    BrandIconView(iconName: symbol, size: 15)
-                } else {
-                    Image(systemName: symbol)
-                        .font(.system(size: 15, weight: .light))
-                }
-            }
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .light))
             .foregroundStyle(Color.primary.opacity(0.6))
             .frame(width: 22, height: 22)
             VStack(alignment: .leading, spacing: 1) {
@@ -794,24 +856,15 @@ struct SettingsFace: View {
     }
 
     /// One action. `shortcut` shows the key that does the same thing without opening this screen.
-    /// `hoverID` tells apart rows that share a title — the two "Disconnect account" rows.
     private func row(_ symbol: String, _ title: String, _ subtitle: String?,
-                     shortcut: String? = nil, brandIcon: Bool = false, hoverID: String? = nil,
-                     action: @escaping () -> Void) -> some View {
-        let key = hoverID ?? title
-        return Button {
+                     shortcut: String? = nil, action: @escaping () -> Void) -> some View {
+        Button {
             action()
             reload()
         } label: {
             HStack(spacing: 11) {
-                Group {
-                    if brandIcon {
-                        BrandIconView(iconName: symbol, size: 15)
-                    } else {
-                        Image(systemName: symbol)
-                            .font(.system(size: 15, weight: .light))
-                    }
-                }
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .light))
                 .foregroundStyle(Color.primary.opacity(0.6))
                 .frame(width: 22, height: 22)
 
@@ -837,12 +890,12 @@ struct SettingsFace: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(hovered == key ? Color.primary.opacity(0.06) : .clear)
+            .background(hovered == title ? Color.primary.opacity(0.06) : .clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .pointingHandCursor()
-        .onHover { hovered = $0 ? key : (hovered == key ? nil : hovered) }
+        .onHover { hovered = $0 ? title : (hovered == title ? nil : hovered) }
     }
 }
 
@@ -1029,6 +1082,7 @@ struct PopoverBackdrop: View {
 
 struct PopoverCardSurface: ViewModifier {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.onCarouselPage) private var onCarouselPage
 
     func body(content: Content) -> some View {
         let fill = scheme == .dark
@@ -1037,7 +1091,9 @@ struct PopoverCardSurface: ViewModifier {
 
         content.background {
             #if compiler(>=6.2)
-            if #available(macOS 26, *) {
+            // Concentric corners follow the distance to the panel's: on a card that moves about they
+            // turned square or round on the way.
+            if #available(macOS 26, *), !onCarouselPage {
                 let shape = ConcentricRectangle(corners: .concentric(minimum: .fixed(PopoverMetrics.cardCornerRadius)))
                 shape.fill(fill)
                     .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 2).clipShape(shape))
@@ -1315,7 +1371,7 @@ struct ServiceCard: View {
                 .help(L("Reads the Claude login credential from the keychain; macOS asks only after you confirm"))
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(WidgetTileFrame())
         .padding(.horizontal, 12).padding(.vertical, 11)
         .modifier(PopoverCardSurface())
     }
@@ -2001,7 +2057,7 @@ struct SetupCard: View {
             }
         }
         .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(WidgetTileFrame())
         .modifier(PopoverCardSurface())
         .accessibilityElement(children: .contain)
     }
@@ -2030,7 +2086,7 @@ struct BrandIconView: View {
     }
 }
 
-private enum PanelCard: Identifiable {
+enum PanelCard: Identifiable {
     case service(ServiceStatus), openAI(OpenAIStatus), gemini
 
     var isAPI: Bool {
@@ -2055,6 +2111,19 @@ private enum PanelCard: Identifiable {
         case .gemini: PanelCardID.gemini
         }
     }
+
+    var familyTitle: String {
+        switch self {
+        case let .service(service): service.providerTitle
+        case .openAI: OpenAIConfiguration.name
+        case .gemini: GeminiKeyConfiguration.name
+        }
+    }
+}
+
+private extension [PanelCard] {
+    /// A unit of the panel keeps its identity while its cards change places or come and go.
+    var unitID: String { count > 1 ? PanelCardID.carousel(self[0].family) : self[0].id }
 }
 
 /// Between the quota accounts and the API keys: a hairline across the panel with "API" centered in

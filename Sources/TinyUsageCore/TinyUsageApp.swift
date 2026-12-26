@@ -233,22 +233,85 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func disconnectAgy(_ account: AntigravityAccount) {
-        guard !demo, store.antigravityAccounts.contains(account) else { return }
+    private func addLogin(_ provider: AddLoginGuide.Provider) {
+        guard !demo else { return }
         hidePanel()
         NSApp.activate(ignoringOtherApps: true)
-        let prompt = NSAlert()
-        prompt.messageText = L("Disconnect account")
-        let email = AccountEmailPrivacy.displayText(for: account.email,
-            hidden: UserDefaults.standard.bool(forKey: AccountEmailPrivacy.defaultsKey))
-        prompt.informativeText = email + "\n" + L("Delete this login and its cached usage from Tiny Usage? Other apps stay signed in.")
-        prompt.addButton(withTitle: L("Disconnect")).hasDestructiveAction = true
-        prompt.addButton(withTitle: L("Cancel")).keyEquivalent = "\u{1b}"
-        guard prompt.runModal() == .alertFirstButtonReturn else { showPanel(); return }
+        let signedIn = switch provider {
+        case .claude: LiveUsageDataSource.claudeAccount(configFile: ClaudeStatusLineHook.claudeConfigFile) != nil
+        case .codex: LiveUsageDataSource().codexAccount(home: nil) != nil
+        }
+        let guide = AddLoginGuide(provider, signedIn: signedIn)
+        let dialog = NSAlert()
+        dialog.messageText = guide.title
+        dialog.informativeText = guide.detail
+        let command = NSTextField(wrappingLabelWithString: guide.command)
+        command.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        command.isSelectable = true
+        command.frame.size = command.sizeThatFits(NSSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
+        dialog.accessoryView = command
+        dialog.addButton(withTitle: L("Copy Command"))
+        dialog.addButton(withTitle: L("Cancel")).keyEquivalent = "\u{1b}"
+        if dialog.runModal() == .alertFirstButtonReturn {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(guide.command, forType: .string)
+        }
+        showPanel()
+    }
+
+    /// Every card's "Unlink Account…". What goes is what Tiny Usage keeps (a key, a separate login, cached
+    /// usage); the account it came from is never touched, and the prompt says so.
+    private func unlink(_ card: PanelCard) {
+        guard !demo else { return }
+        hidePanel()
+        NSApp.activate(ignoringOtherApps: true)
+        let prompt = UnlinkPrompt(card, agyAccounts: store.antigravityAccounts,
+                                  hideEmail: UserDefaults.standard.bool(forKey: AccountEmailPrivacy.defaultsKey))
+        let dialog = NSAlert()
+        dialog.messageText = prompt.title
+        dialog.informativeText = prompt.detail
+        dialog.addButton(withTitle: L("Unlink")).hasDestructiveAction = true
+        dialog.addButton(withTitle: L("Cancel")).keyEquivalent = "\u{1b}"
+        guard dialog.runModal() == .alertFirstButtonReturn else { showPanel(); return }
         Task {
-            do { try await store.disconnectAgy(account) }
-            catch { alert(prompt.messageText, error.localizedDescription) }
+            do { try await removeAccount(of: card) }
+            catch { alert(prompt.title, error.localizedDescription) }
             showPanel()
+        }
+    }
+
+    private func removeAccount(of card: PanelCard) async throws {
+        switch card {
+        case let .openAI(status):
+            try OpenAIConfiguration.remove(id: status.id)
+            store.openAIConfigurationChanged(id: status.id)
+        case .gemini:
+            try GeminiKeyConfiguration.save(nil)
+            GeminiKeyConfiguration.setBalance(nil)
+            store.geminiConfigurationChanged()
+        case let .service(service):
+            switch service.name {
+            case OpenCodeGoConfiguration.name:
+                try OpenCodeGoConfiguration.setMode(.disabled)
+                store.openCodeConfigurationChanged()
+            case CommandCodeConfiguration.name:
+                try CommandCodeConfiguration.setMode(.disabled)
+                store.commandCodeConfigurationChanged()
+            case AntigravityConfiguration.name:
+                AntigravityConfiguration.setEnabled(false)
+                store.antigravityConfigurationChanged()
+            default:
+                if let account = store.antigravityAccounts.first(where: { $0.matches(service) }) {
+                    try await store.disconnectAgy(account)
+                    // Otherwise the Antigravity app's own login would take its place, a card nobody asked for.
+                    if store.antigravityAccounts.isEmpty {
+                        AntigravityConfiguration.setEnabled(false)
+                        store.antigravityConfigurationChanged()
+                    }
+                } else {
+                    try store.unlink(service)
+                }
+            }
         }
     }
 
@@ -660,14 +723,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             passReminder: { ResetPassReminder.isEnabled },
             setPassReminder: { [weak self] in self?.setPassReminder($0) },
-            antigravityEnabled: { AntigravityConfiguration.isEnabled },
-            setAntigravityEnabled: { [weak self] on in
+            connected: {
+                var names: Set<String> = []
+                if AntigravityConfiguration.isEnabled { names.insert(AntigravityConfiguration.name) }
+                if OpenCodeGoConfiguration.mode != .disabled { names.insert(OpenCodeGoConfiguration.name) }
+                if CommandCodeConfiguration.mode != .disabled { names.insert(CommandCodeConfiguration.name) }
+                return names
+            },
+            addLogin: { [weak self] in self?.addLogin($0) },
+            enableAntigravity: { [weak self] in
                 guard let self, !self.demo else { return }
-                AntigravityConfiguration.setEnabled(on)
+                AntigravityConfiguration.setEnabled(true)
                 self.store.antigravityConfigurationChanged()
             },
             connectAgy: { [weak self] in self?.connectAgy() },
-            disconnectAgy: { [weak self] in self?.disconnectAgy($0) },
+            unlink: { [weak self] in self?.unlink($0) },
+            relink: { [weak self] account in
+                guard let self, !self.demo else { return }
+                self.store.relink(account)
+            },
             configureOpenCodeGo: { [weak self] in self?.configureOpenCodeGo() },
             configureCommandCode: { [weak self] in self?.configureCommandCode() },
             configureGemini: { [weak self] in self?.configureGemini() },

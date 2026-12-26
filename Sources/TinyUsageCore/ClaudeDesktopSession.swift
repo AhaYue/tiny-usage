@@ -25,7 +25,10 @@ extension LiveUsageDataSource {
     /// its best organization becomes the separate "Claude Desktop" card. With no CLI login
     /// (`cliOrg` nil) the app's session is simply the Claude card. nil when the app isn't installed
     /// or signed in, the session can't be read, the request fails, or the answer carries no quota.
-    func fetchClaudeDesktopWebUsage(userInitiated: Bool, cliOrg: String?) async -> (status: ServiceStatus, sameAccount: Bool)? {
+    /// Nil too when the session turns out to be an unlinked account's (`cliUnlinked` for the CLI's own),
+    /// before its usage is asked for.
+    func fetchClaudeDesktopWebUsage(userInitiated: Bool, cliOrg: String?, unlinked: [UnlinkedAccount] = [],
+                                    cliUnlinked: Bool = false) async -> (status: ServiceStatus, sameAccount: Bool)? {
         let endpointKey = "claude-desktop-web"
         guard ProcessInfo.processInfo.environment["TINY_USAGE_TEST_HOME"] == nil,
               await EndpointBackoff.shared.remaining(endpointKey) <= 0 else { return nil }
@@ -54,6 +57,11 @@ extension LiveUsageDataSource {
                 return nil
             }
             let sameAccount = cliOrg != nil && uuid == cliOrg
+            guard sameAccount ? !cliUnlinked
+                : !unlinked.hides(Self.claudeDesktopCardName, iconName: "claude", account: AccountInfo(org: uuid)) else {
+                try? FileManager.default.removeItem(at: snapshotURL(for: Self.claudeDesktopCardName))
+                return nil
+            }
 
             // `?cedar_ember=1` asks the same endpoint to also return the account's usage-limit reset
             // grants — the "Resets" card claude.ai shows. The field is gated on the *surface* making

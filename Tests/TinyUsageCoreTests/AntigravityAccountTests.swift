@@ -207,7 +207,7 @@ final class AntigravityAccountTests: XCTestCase {
         XCTAssertEqual(store.services.map(\.sessionRemainingPercent), [17, 93])
         XCTAssertEqual(store.menuBarServices.map(\.name), [a.name])
         XCTAssertEqual(store.sortedForDisplay(store.services).map(\.name), [a.name, b.name])
-        XCTAssertEqual(store.orderedAntigravityAccounts.map(\.id), [a.id, b.id])
+        XCTAssertEqual(store.linkedAccounts(connected: []).map(\.id), [PanelCardID.service(a.name), PanelCardID.service(b.name)])
         let requests = home.appendingPathComponent("requests")
         XCTAssertEqual(try String(contentsOf: requests, encoding: .utf8), "A@EXAMPLE.COM\nb@example.com\n")
 
@@ -230,7 +230,7 @@ final class AntigravityAccountTests: XCTestCase {
         ] + store.services
         XCTAssertEqual(store.sortedForDisplay(all).map(\.name),
                        ["Claude", "Codex", b.name, a.name, OpenCodeGoConfiguration.name])
-        XCTAssertEqual(store.orderedAntigravityAccounts.map(\.id), [b.id, a.id])
+        XCTAssertEqual(store.linkedAccounts(connected: []).map(\.id), [PanelCardID.service(b.name), PanelCardID.service(a.name)])
 
         try "applyAuthResult: email=a@example.com".write(to: b.home.appendingPathComponent("markers"),
                                                          atomically: true, encoding: .utf8)

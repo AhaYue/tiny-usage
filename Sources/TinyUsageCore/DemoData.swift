@@ -57,7 +57,7 @@ enum PreviewFixtures {
             menuBarProviders: { menuBarProviders }, setMenuBarProviders: { _ in },
             refreshMode: { 0 }, setRefreshMode: { _ in },
             authorize: {}, didAuthorize: { didAuthorize }, authorizationLapsed: { authorizationLapsed }, refresh: {},
-            antigravityEnabled: { true }, setAntigravityEnabled: { _ in },
+            connected: { [AntigravityConfiguration.name, OpenCodeGoConfiguration.name, CommandCodeConfiguration.name] },
             copyGeminiKey: { true },
             openDataFolder: {}, about: {}, quit: {})
     }
@@ -189,6 +189,17 @@ enum PreviewFixtures {
                           openAI: [multipleOpenAI(now: now)[0]])
     }
 
+    /// Three Codex logins beside one Claude: the third is on the second page of Codex's carousel.
+    static func threeCodexAccounts(now: Date = Date()) -> UsageStore {
+        let third = ServiceStatus(name: "Codex Account 1a2b3c", iconName: "codex",
+                                  sessionResetAt: now.addingTimeInterval(2.5 * 3600), weeklyResetAt: now.addingTimeInterval(3 * 86_400),
+                                  sessionRemainingPercent: 24, weeklyRemainingPercent: 57, models: [],
+                                  isAvailable: true, statusNote: "Demo data",
+                                  account: AccountInfo(plan: "Pro 100", email: "alex.lab@example.net", id: "lab"), observedAt: now)
+        return UsageStore(services: [DemoData.services(now: now)[0]] + codexAccounts(now: now).services + [third, commandCode(now: now)],
+                          currentCodexID: "work")
+    }
+
     static func openAICard(_ example: String, now: Date = Date()) -> some View {
         let official = example == "openai-official"
         let models: [OpenAIStatus.Model] = [
@@ -232,11 +243,18 @@ enum PreviewFixtures {
                    geminiBalance: .init(amount: "$42.50", notedAt: now.addingTimeInterval(-2 * 86_400)))
     }
 
+    static let unlinked = [
+        UnlinkedAccount(card: "Claude", iconName: "claude", email: "alex@example.com", accountID: "claude"),
+        UnlinkedAccount(card: "Codex Account 1a2b3c", iconName: "codex", email: "alex.work@example.org", accountID: "work"),
+        UnlinkedAccount(card: "Claude Desktop", iconName: "claude", org: "org")
+    ]
+
     static func settingsFace(menuBarProviders: Set<MenuBarProvider> = MenuBarProvider.all,
-                             colorMode: MenuBarColors.Mode = .standard) -> some View {
+                             colorMode: MenuBarColors.Mode = .standard, store: UsageStore? = nil,
+                             unlinked: [UnlinkedAccount] = [], connecting: Bool = false) -> some View {
         SettingsFace(settings: settings(menuBarProviders: menuBarProviders, colorMode: colorMode),
                      language: .constant(AppLanguage.current), editingColor: colorMode == .custom ? .plenty : nil,
-                     onBack: {})
+                     accounts: (store ?? allCards()).linkedAccounts, unlinked: unlinked, connecting: connecting, onBack: {})
     }
 
     static let emptyClaude = ServiceStatus(name: "Claude", iconName: "claude", sessionResetAt: nil,
@@ -278,6 +296,7 @@ struct PanelPreview: View {
     var hideEmail: Bool? = nil
     var arrangement: PanelArrangement? = nil
     var columns: PanelColumns? = nil
+    var startPages: [String: Int] = [:]
     var height: CGFloat? = 620
     @State private var width = PopoverMetrics.width
     @State private var reportedHeight: CGFloat = 0
@@ -285,7 +304,8 @@ struct PanelPreview: View {
     var body: some View {
         PopoverView(store: store, onDismiss: {}, onContentHeightChange: { reportedHeight = $0 },
                     onContentWidthChange: { width = $0 }, settings: PreviewFixtures.settings(capture: capture, authorizationLapsed: authorizationLapsed),
-                    appVersion: "1.4.7-personal", arrangementOverride: arrangement, columnsOverride: columns)
+                    appVersion: "1.4.8-personal", arrangementOverride: arrangement, columnsOverride: columns,
+                    startPages: startPages)
             .environment(\.hideAccountEmailOverride, hideEmail)
             .frame(width: width, height: height ?? min(PopoverMetrics.maxHeight, max(120, reportedHeight)))
     }
@@ -330,6 +350,20 @@ enum PreviewRenderer {
                          dark: dark, to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
             }
         }
+        // The settings while a separate Antigravity sign-in is open in the browser.
+        if wanted("settings-connecting") {
+            for dark in [true, false] {
+                snapshot(PreviewFixtures.settingsFace(connecting: true).padding(.vertical, 4).background(PopoverBackdrop()),
+                         dark: dark, to: directory.appendingPathComponent("settings-connecting-\(dark ? "dark" : "light").png"))
+            }
+        }
+        // A panel with every account taken off it.
+        if wanted("unlinked-panel") {
+            for dark in [true, false] {
+                snapshot(PanelPreview(store: UsageStore(services: [], unlinked: PreviewFixtures.unlinked), height: nil),
+                         dark: dark, to: directory.appendingPathComponent("unlinked-panel-\(dark ? "dark" : "light").png"), ownSize: true)
+            }
+        }
         // First-run and recovery cards.
         for (name, service, capture) in PreviewFixtures.recoveryExamples(now: now) where wanted(name) {
             let recovery = ClaudeUsageGuidance.resolve(service: service, capture: capture).map {
@@ -372,6 +406,22 @@ enum PreviewRenderer {
                          dark: dark, to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"), ownSize: true)
             }
         }
+        // Three accounts of one provider: both pages of the carousel, tiled instead, and in one column.
+        let carousels: [(String, PanelArrangement, PanelColumns?, Int)] = [
+            ("carousel-first", PanelArrangement(), nil, 0),
+            ("carousel-second", PanelArrangement(), nil, 1),
+            ("carousel-tiled", PanelArrangement(layouts: ["Codex": .tiled]), nil, 0),
+            ("carousel-one-column", PanelArrangement(), .one, 0),
+            ("carousel-picked-sizes", PanelArrangement(sizes: [PanelCardID.service("Codex"): .small, PanelCardID.service("Codex Work"): .medium,
+                                                               PanelCardID.service("Codex Account 1a2b3c"): .medium]), nil, 0)
+        ]
+        for (name, arrangement, columns, page) in carousels where wanted(name) {
+            for dark in [true, false] {
+                snapshot(PanelPreview(store: PreviewFixtures.threeCodexAccounts(now: now), arrangement: arrangement,
+                                      columns: columns, startPages: ["Codex": page], height: nil),
+                         dark: dark, to: directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"), ownSize: true)
+            }
+        }
         for name in ["codex-accounts", "codex-accounts-hidden"] where wanted(name) {
             for dark in [true, false] {
                 let view = PreviewFixtures.panel(PreviewFixtures.codexAccounts(now: now), hideEmail: name.hasSuffix("-hidden"))
@@ -379,17 +429,11 @@ enum PreviewRenderer {
                          ownSize: true)
             }
         }
-        for name in ["agy-accounts", "agy-unverified", "agy-settings", "agy-settings-add"] where wanted(name) {
+        for name in ["agy-accounts", "agy-unverified"] where wanted(name) {
             let store = PreviewFixtures.agyAccounts(now: now, unverified: name == "agy-unverified")
             for dark in [true, false] {
                 let url = directory.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png")
-                if name.hasPrefix("agy-settings") {
-                    let accounts = name == "agy-settings" ? store.orderedAntigravityAccounts : []
-                    snapshot(SettingsFace(settings: PreviewFixtures.settings(), language: .constant(AppLanguage.current),
-                                          accounts: accounts, onBack: {}).background(PopoverBackdrop()), dark: dark, to: url)
-                } else {
-                    snapshot(PreviewFixtures.panel(store, hideEmail: name == "agy-unverified"), dark: dark, to: url, ownSize: true)
-                }
+                snapshot(PreviewFixtures.panel(store, hideEmail: name == "agy-unverified"), dark: dark, to: url, ownSize: true)
             }
         }
         for cached in [false, true] {
@@ -422,14 +466,6 @@ enum PreviewRenderer {
                 snapshot(PanelPreview(store: PreviewFixtures.openAIMultipleStore(now: now), height: nil),
                          dark: dark, to: directory.appendingPathComponent("openai-multiple-\(dark ? "dark" : "light").png"),
                          ownSize: true)
-            }
-        }
-        if wanted("openai-settings") {
-            for dark in [true, false] {
-                snapshot(SettingsFace(settings: PreviewFixtures.settings(), language: .constant(AppLanguage.current),
-                                      openAIAPIs: PreviewFixtures.multipleOpenAI(now: now), onBack: {})
-                            .padding(.vertical, 4).background(PopoverBackdrop()),
-                         dark: dark, to: directory.appendingPathComponent("openai-settings-\(dark ? "dark" : "light").png"))
             }
         }
         let geminiExamples: [(String, GeminiKeyStatus.State)] = [

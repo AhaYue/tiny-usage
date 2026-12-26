@@ -17,12 +17,19 @@ extension LiveUsageDataSource {
     /// off the network or quiet. `userInitiated` (the explicit Authorize action, nothing else) only
     /// lets the granting reads show the macOS dialog: Claude Safe Storage first, whose grant sticks,
     /// and Claude Code's own item only when the app's session doesn't already cover this account.
-    func fetchClaudeCards(userInitiated: Bool, cliUsage: ClaudeCLIUsage = .shared,
+    ///
+    /// `unlinked` accounts are never asked about: without the CLI's own, only Claude.app's card is left.
+    func fetchClaudeCards(userInitiated: Bool, unlinked: [UnlinkedAccount] = [], cliUsage: ClaudeCLIUsage = .shared,
                           requestUsage: ClaudeUsageRequest = { try await URLSession.shared.data(for: $0) }) async -> [ServiceStatus] {
         let cli = Self.claudeAccount(configFile: ClaudeStatusLineHook.claudeConfigFile)
+        let desktopUnlinked = unlinked.hidesClaudeDesktop(cli: cli)
+        if unlinked.hides("Claude", iconName: "claude", account: cli) {
+            return desktopUnlinked ? [] : [await fetchClaudeDesktopCard(userInitiated: userInitiated, cli: cli, unlinked: unlinked)]
+        }
         if let org = cli?.org { noteClaudeAccount(org, profileID: cli?.id) }
 
-        let desktop = await fetchClaudeDesktopWebUsage(userInitiated: userInitiated, cliOrg: cli?.org)
+        let desktop = desktopUnlinked ? nil
+            : await fetchClaudeDesktopWebUsage(userInitiated: userInitiated, cliOrg: cli?.org, unlinked: unlinked)
         var main: ServiceStatus
         var separate: ServiceStatus?
         if let desktop, desktop.sameAccount {
@@ -32,7 +39,7 @@ extension LiveUsageDataSource {
         } else {
             main = await fetchClaude(userInitiated: userInitiated, account: cli, cliUsage: cliUsage, requestUsage: requestUsage)
             separate = desktop?.status
-            if separate == nil, cli == nil, !main.isAvailable { separate = await fetchClaudeDesktopOAuthUsage() }
+            if separate == nil, cli == nil, !main.isAvailable, !desktopUnlinked { separate = await fetchClaudeDesktopOAuthUsage() }
             if separate == nil { separate = claudeOtherAccountSnapshot(cliOrg: cli?.org) }
         }
         let current = Self.claudeAccount(configFile: ClaudeStatusLineHook.claudeConfigFile)
@@ -51,6 +58,42 @@ extension LiveUsageDataSource {
             }
         }
         return [main.withAccount(cli)] + [separate].compactMap { $0 }
+    }
+
+    /// Claude.app's own card while the CLI's account is unlinked. Never nothing: a card without a
+    /// reading stays out of the panel, but it is what paces the next try.
+    private func fetchClaudeDesktopCard(userInitiated: Bool, cli: AccountInfo?, unlinked: [UnlinkedAccount]) async -> ServiceStatus {
+        if let web = await fetchClaudeDesktopWebUsage(userInitiated: userInitiated, cliOrg: cli?.org,
+                                                      unlinked: unlinked, cliUnlinked: true) { return web.status }
+        if cli == nil, let oauth = await fetchClaudeDesktopOAuthUsage() { return oauth }
+        return snapshotOrFallback(Self.claudeDesktopCardName, iconName: "claude")
+    }
+
+    /// Claude's cards from the last readings alone, for a refresh that skips the request or runs out of time.
+    func claudeSavedCards(main: (AccountInfo?) -> ServiceStatus, unlinked: [UnlinkedAccount]) -> [ServiceStatus] {
+        let cli = Self.claudeAccount(configFile: ClaudeStatusLineHook.claudeConfigFile)
+        let desktopUnlinked = unlinked.hidesClaudeDesktop(cli: cli)
+        if unlinked.hides("Claude", iconName: "claude", account: cli) {
+            return desktopUnlinked ? [] : [snapshotOrFallback(Self.claudeDesktopCardName, iconName: "claude")]
+        }
+        return [main(cli)] + [claudeOtherAccountSnapshot(cliOrg: cli?.org)].compactMap { $0 }
+    }
+
+    /// Tiny Usage's own copies of an unlinked login's token, and the usage read with it.
+    func forgetClaude(_ card: String, accountID: String?) {
+        if card == "Claude" {
+            try? FileManager.default.removeItem(at: claudeUsageCacheURL())
+            Task { await Self.claudeTokenCache.clear(for: accountID) }
+        }
+        // An isolated test home never touches the real keychain.
+        guard ProcessInfo.processInfo.environment["TINY_USAGE_TEST_HOME"] == nil else { return }
+        if card == "Claude" {
+            deleteCachedClaudeToken()
+        } else if let extra = ExtraAccount.claude.first(where: { $0.name == card }) {
+            let service = Self.claudeKeychainService(forConfigDir: extra.dir.path)
+            deleteCachedClaudeToken(service: "\(Self.claudeTokenCacheService)-\(service)")
+            Task { await Self.extraTokenCache.set(service, nil) }
+        }
     }
 
     /// More is left of the week than when `cached` was read, though that week hasn't ended: a reset came

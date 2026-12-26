@@ -54,20 +54,44 @@ enum PanelColumns: Int, CaseIterable {
     }
 }
 
-/// What the user arranged from the cards' context menus: the order they moved the cards into and
-/// the sizes they picked. A card never touched keeps its default place and size, so a new account
-/// slots in beside its own provider instead of disturbing the rest.
+/// How one provider's cards are shown when they need more than a row: every row below the last, or
+/// one row at a time with the others on further pages.
+enum AccountLayout: String, CaseIterable, Codable {
+    case tiled, carousel
+
+    var label: String { self == .tiled ? L("Tiled") : L("Carousel") }
+
+    /// Two accounts stay as they always were; from the third on, the provider would take a second row.
+    static func standard(cards: Int) -> Self { cards > 2 ? .carousel : .tiled }
+}
+
+/// What the user arranged from the cards' context menus: the order they moved the cards into, the
+/// sizes they picked and how each provider's cards are laid out. A card never touched keeps its
+/// default place and size, so a new account slots in beside its own provider instead of disturbing the rest.
 struct PanelArrangement: Equatable {
     static let defaultsKey = "tinyusage.panelArrangement"
 
     var order: [String] = []
     var sizes: [String: WidgetSize] = [:]
+    /// By `PanelCard.family`.
+    var layouts: [String: AccountLayout] = [:]
 
-    var isDefault: Bool { order.isEmpty && sizes.isEmpty }
+    var isDefault: Bool { order.isEmpty && sizes.isEmpty && layouts.isEmpty }
+
+    func layout(family: String, cards: Int) -> AccountLayout {
+        cards > 1 ? layouts[family] ?? .standard(cards: cards) : .tiled
+    }
+
+    /// The one size all of a carousel's cards have: small is two a page, medium one. Sizes picked card
+    /// by card are for the tiled layout; here they'd leave pages of uneven number. Two accounts would
+    /// fit one page as small cards, with nothing to turn to.
+    func carouselSize(family: String, cards: Int) -> WidgetSize {
+        sizes[PanelCardID.carousel(family)] ?? (cards > 2 ? .small : .medium)
+    }
 
     /// Spelled out: `RawRepresentable` would otherwise compare the JSON, whose key order isn't fixed.
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.order == rhs.order && lhs.sizes == rhs.sizes
+        lhs.order == rhs.order && lhs.sizes == rhs.sizes && lhs.layouts == rhs.layouts
     }
 }
 
@@ -77,18 +101,20 @@ extension PanelArrangement: RawRepresentable {
     private struct Stored: Codable {
         var order: [String]
         var sizes: [String: WidgetSize]
+        /// Absent in arrangements saved before 1.4.8.
+        var layouts: [String: AccountLayout]?
     }
 
     init?(rawValue: String) {
         guard let data = rawValue.data(using: .utf8),
               let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return nil }
-        self.init(order: stored.order, sizes: stored.sizes)
+        self.init(order: stored.order, sizes: stored.sizes, layouts: stored.layouts ?? [:])
     }
 
     var rawValue: String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        let data = try? encoder.encode(Stored(order: order, sizes: sizes))
+        let data = try? encoder.encode(Stored(order: order, sizes: sizes, layouts: layouts.isEmpty ? nil : layouts))
         return data.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
     }
 }
@@ -102,6 +128,7 @@ enum PanelCardID {
         id == OpenAIConfiguration.legacyID ? openAI : "openai:\(id)"
     }
     static let gemini = "gemini"
+    static func carousel(_ family: String) -> String { "carousel:\(family)" }
 }
 
 enum PanelGrid {
@@ -179,24 +206,56 @@ enum PanelGrid {
         result.insert(id, at: to)
         return result
     }
+
+    /// What moves as one: a carousel's cards together, at the place of the first of them, and every
+    /// other card by itself. `group` names the carousel a card is in.
+    static func units<Card>(_ cards: [Card], group: (Card) -> String?) -> [[Card]] {
+        var units: [[Card]] = [], places: [String: Int] = [:]
+        for card in cards {
+            if let name = group(card), let place = places[name] {
+                units[place].append(card)
+            } else {
+                if let name = group(card) { places[name] = units.count }
+                units.append([card])
+            }
+        }
+        return units
+    }
+
+    /// Within a carousel a card takes the other's place; between units the whole unit does. Moving one
+    /// card in between a carousel's would change nothing on screen, as they are gathered again.
+    static func moving(_ id: String, onto target: String, in units: [[String]]) -> [String] {
+        guard let from = units.firstIndex(where: { $0.contains(id) }),
+              let to = units.firstIndex(where: { $0.contains(target) }) else { return units.flatMap { $0 } }
+        var result = units
+        if from == to {
+            result[from] = moving(id, onto: target, in: units[from])
+        } else {
+            result.insert(result.remove(at: from), at: to)
+        }
+        return result.flatMap { $0 }
+    }
 }
 
 /// Lays the cards out by `PanelGrid.place`: rows like a grid, the two small cards of a row at the
 /// taller one's height, so a row reads as two tiles rather than two cards that happen to be side by side.
 struct WidgetGridLayout: Layout {
     var spacing: CGFloat
+    /// One page of a carousel: a single row, as tall as the tallest page.
+    var fillsHeight = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = Self.width(proposal)
-        return CGSize(width: width, height: placement(subviews, width: width).height)
+        let width = Self.width(proposal), height = placement(subviews, width: width).height
+        guard fillsHeight, let offered = proposal.height, offered.isFinite else { return CGSize(width: width, height: height) }
+        return CGSize(width: width, height: max(height, offered))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         for (subview, frame) in zip(subviews, placement(subviews, width: bounds.width).frames) {
             // A medium card has its row to itself, so it is simply as tall as it asks to be.
-            let small = subview[WidgetSizeKey.self] == .small
+            let height = fillsHeight ? bounds.height : subview[WidgetSizeKey.self] == .small ? frame.height : nil
             subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
-                          proposal: ProposedViewSize(width: frame.width, height: small ? frame.height : nil))
+                          proposal: ProposedViewSize(width: frame.width, height: height))
         }
     }
 
@@ -220,11 +279,13 @@ struct WidgetGridLayout: Layout {
 /// taller card of a row had its scalable text shrunk to make room nobody needed.
 struct WidgetTileFrame: ViewModifier {
     @Environment(\.widgetSize) private var widgetSize
+    @Environment(\.onCarouselPage) private var onCarouselPage
 
     func body(content: Content) -> some View {
         content
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, maxHeight: widgetSize == .small ? .infinity : nil, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: widgetSize == .small || onCarouselPage ? .infinity : nil,
+                   alignment: .topLeading)
     }
 }
 
@@ -236,11 +297,21 @@ private struct WidgetSizeEnvironmentKey: EnvironmentKey {
     static let defaultValue = WidgetSize.medium
 }
 
+private struct OnCarouselPageKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     /// Which face a card draws: the whole card, or the small widget's numbers-only tile.
     var widgetSize: WidgetSize {
         get { self[WidgetSizeEnvironmentKey.self] }
         set { self[WidgetSizeEnvironmentKey.self] = newValue }
+    }
+
+    /// Every page of a carousel is as tall as the tallest, and its cards fill it.
+    var onCarouselPage: Bool {
+        get { self[OnCarouselPageKey.self] }
+        set { self[OnCarouselPageKey.self] = newValue }
     }
 }
 

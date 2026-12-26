@@ -4,6 +4,28 @@ To release: add a `## [x.y.z]` section at the top with a `### English` and a `##
 
 发布新版本时，在最上面加一节 `## [x.y.z]`，分别写 `### English` 和 `### 中文` 两个列表，再推送 `vx.y.z` 标签。这一节会成为 GitHub Release 说明，应用内更新窗口按用户语言显示对应列表。
 
+## [1.4.8-personal]
+
+### English
+
+- Unlink any account: right-click its card and choose **Unlink Account…**. Tiny Usage stops reading it and deletes its own copy; the original account isn't changed.
+- Settings now has two account rows. **Accounts** lists every linked account to edit or unlink; **Add account** offers each kind, with unlinked ones at the top to link again.
+- Adding a Claude or Codex account shows the command to sign in with. A second Claude account gets its own config folder.
+- Three or more accounts of one service are shown a page at a time. Swipe or drag sideways, or use the arrows and dots.
+- Right-click a card to switch its service between **Tiled** and **Carousel**. In a carousel, the widget size sets one or two cards a page.
+- Hold a card for a moment to pick it up, then drag it to a new place. Dragging at once no longer moves cards.
+- The Antigravity switch is gone from Settings: add it to turn it on, unlink it to turn it off.
+
+### 中文
+
+- 所有账号都能取消关联：右键卡片选择 **取消关联…**，Tiny Usage 不再读取它，并删除自己保存的那一份，原账号不受影响。
+- 设置中的账号收成两行：**已有账号** 列出全部账号，可编辑或取消关联；**添加账号** 按类别接入，取消关联过的排在最上面，点一下即可恢复。
+- 添加 Claude 或 Codex 账号时会给出登录命令，第二个 Claude 账号使用单独的配置目录。
+- 同一服务有三个或更多账号时分页显示，左右滑动、直接拖动，或点箭头和圆点翻页。
+- 右键卡片可按服务切换 **平铺** 或 **轮播**；轮播时，组件大小决定一页放一张还是两张。
+- 按住卡片片刻，浮起后再拖动即可换位，直接拖动不再误触换位。
+- 设置中不再有 Antigravity 开关：添加即开启，取消关联即关闭。
+
 ## [1.4.7-personal]
 
 ### English

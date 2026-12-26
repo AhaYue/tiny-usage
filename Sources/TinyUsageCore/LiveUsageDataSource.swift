@@ -39,8 +39,12 @@ final class UsageStore: ObservableObject {
     @Published var checkingOpenAI: Set<String> = []
     var openAITasks: [String: Task<Void, Never>] = [:]
 
-    init(services: [ServiceStatus]? = nil, accounts: [AntigravityAccount] = [], currentAgyEmail: String? = nil,
-         currentCodexID: String? = nil, agyQuery: @escaping () -> AntigravityQuery? = AntigravityQuery.installed,
+    /// Claude and Codex logins the user unlinked. Each has a row in Settings that links it again.
+    @Published private(set) var unlinked: [UnlinkedAccount]
+
+    init(services: [ServiceStatus]? = nil, unlinked: [UnlinkedAccount] = [], accounts: [AntigravityAccount] = [],
+         currentAgyEmail: String? = nil, currentCodexID: String? = nil,
+         agyQuery: @escaping () -> AntigravityQuery? = AntigravityQuery.installed,
          schedule: AdaptiveUsageSchedule = AdaptiveUsageSchedule(), gemini: GeminiKeyStatus? = nil,
          geminiBalance: GeminiKeyConfiguration.ManualBalance? = nil, openAI: [OpenAIStatus] = []) {
         self.geminiBalance = services == nil ? GeminiKeyConfiguration.balance() : geminiBalance
@@ -49,7 +53,9 @@ final class UsageStore: ObservableObject {
         self.schedule = schedule
         self.gemini = services == nil && GeminiKeyConfiguration.isConfigured ? GeminiKeyStatus.load() : gemini
         self.openAI = openAI
-        self.services = services ?? source.initialStatuses(accounts: profiles)
+        let unlinked = services == nil ? UnlinkedAccount.load() : unlinked
+        self.unlinked = unlinked
+        self.services = services ?? source.initialStatuses(accounts: profiles).filter { !unlinked.hides($0) }
         self.antigravityAccounts = profiles
         self.currentAgyEmail = currentAgyEmail
         self.currentCodexID = currentCodexID
@@ -59,13 +65,6 @@ final class UsageStore: ObservableObject {
         services.filter { status in
             guard status.iconName == AntigravityConfiguration.iconName, !antigravityAccounts.isEmpty else { return true }
             return isCurrentAgy(status)
-        }
-    }
-
-    var orderedAntigravityAccounts: [AntigravityAccount] {
-        antigravityAccounts.sorted { lhs, rhs in
-            let leftCurrent = lhs.email == currentAgyEmail, rightCurrent = rhs.email == currentAgyEmail
-            return leftCurrent != rightCurrent ? leftCurrent : lhs.slot < rhs.slot
         }
     }
 
@@ -189,6 +188,33 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    /// Takes a Claude or Codex login off the panel and stops reading it, until `relink`. Recorded before
+    /// its files go, so a refresh or renewal under way can't bring them back.
+    func unlink(_ status: ServiceStatus) throws {
+        let before = unlinked
+        let desktop = LiveUsageDataSource.claudeDesktopCardName
+        let entry = UnlinkedAccount(status, coversDesktop: status.name == "Claude"
+            && !services.contains { $0.name == desktop } && !before.contains { $0.card == desktop })
+        setUnlinked(before.filter { $0.id != entry.id } + [entry])
+        do { try source.forget(status) } catch {
+            setUnlinked(before)
+            throw error
+        }
+        schedule.remove(status.name)
+        services.removeAll { unlinked.hides($0) }
+    }
+
+    func relink(_ account: UnlinkedAccount) {
+        setUnlinked(unlinked.filter { $0.id != account.id })
+        schedule.remove(account.card)
+        refresh(force: true)
+    }
+
+    private func setUnlinked(_ list: [UnlinkedAccount]) {
+        unlinked = list
+        UnlinkedAccount.save(list)
+    }
+
     func openCodeConfigurationChanged() {
         openCodeConfigurationRevision += 1
         schedule.remove(OpenCodeGoConfiguration.name)
@@ -275,11 +301,15 @@ final class UsageStore: ObservableObject {
             }
         }
         let source = self.source
+        let unlinkedAtStart = unlinked
         Task {
-            let result = await Task.detached(priority: .userInitiated) {
+            let fetched = await Task.detached(priority: .userInitiated) {
                 await source.fetchAll(skip: skip, userInitiated: userInitiated, force: manualRefresh,
-                                      useDefaultAgy: useDefaultAgy)
+                                      useDefaultAgy: useDefaultAgy, unlinked: unlinkedAtStart)
             }.value
+            // Unlinked while the refresh was out: neither shown nor kept.
+            for status in fetched where unlinked.hides(status) { try? source.forget(status) }
+            let result = fetched.filter { !unlinked.hides($0) }
             defer {
                 self.isRefreshing = false
                 if self.pendingRefresh {
@@ -307,7 +337,10 @@ final class UsageStore: ObservableObject {
             }
             let mode = RefreshMode.current
             for status in current where !skip.contains(status.name) { self.schedule.record(status, now: Date(), mode: mode) }
-            let resolved = current.map { status -> ServiceStatus in
+            // Without the CLI's card beside it, Claude Desktop reports even when there is nothing to show
+            // (see `fetchClaudeDesktopCard`): enough for the schedule, not for an icon in the menu bar.
+            let shown = current.filter { $0.name != LiveUsageDataSource.claudeDesktopCardName || $0.isAvailable || $0.isStale }
+            let resolved = shown.map { status -> ServiceStatus in
                 guard skip.contains(status.name), let previous = self.services.first(where: { $0.name == status.name }),
                       previous.sourceID == status.sourceID, previous.account?.id == status.account?.id,
                       previous.isAvailable, !previous.isStale, let observed = previous.observedAt,
@@ -373,14 +406,14 @@ struct LiveUsageDataSource {
     /// and are served from their snapshot instead of hitting the network. A live fetch that times
     /// out also falls back to the snapshot, so a transient failure never empties a card.
     func fetchAll(skip: Set<String> = [], userInitiated: Bool = false, force: Bool = false,
-                  useDefaultAgy: Bool = true) async -> [ServiceStatus] {
+                  useDefaultAgy: Bool = true, unlinked: [UnlinkedAccount] = []) async -> [ServiceStatus] {
         // A second config dir signed in to a login another card already reads is the same account:
         // one card, not two. Read from local profiles only, so this costs no request.
         let claudeMain = Self.claudeAccount(configFile: ClaudeStatusLineHook.claudeConfigFile)
         let codexMain = codexHome()
         let claudeExtras = Self.distinct(ExtraAccount.claude, seen: claudeMain?.id) {
             Self.claudeAccount(configFile: $0.dir.appendingPathComponent(".claude.json"))
-        }
+        }.filter { !unlinked.hides($0.0.name, iconName: "claude", account: $0.1) }
         let codexDirs = codexExtraAccounts(mainHome: codexMain)
         // Accounts saved by Tiny Usage (seen in ~/.codex or kept by CC Switch) that no Codex home
         // shows right now: the one CC Switch just switched away from keeps its card.
@@ -389,33 +422,36 @@ struct LiveUsageDataSource {
         }
         CodexAccountVault.sync(CodexAccountVault.sources(mainHome: codexMain))
         await CodexAccountVault.renewIfDue(excluding: owned)
-        let codexExtras = codexDirs + CodexAccountVault.accounts(excluding: owned())
+        let codexExtras = (codexDirs + CodexAccountVault.accounts(excluding: owned()))
+            .filter { !unlinked.hides($0.name, iconName: "codex", account: codexAccount(home: $0.dir)) }
+        let readsCodexMain = !unlinked.hides("Codex", iconName: "codex", account: codexAccount(home: codexMain))
         // A manual refresh retries endpoints that refused the login; rate limits still hold.
         if force { await EndpointBackoff.shared.retryRejected() }
 
         return await withTaskGroup(of: [ServiceStatus].self) { group in
             group.addTask {
-                if skip.contains("Claude") {
-                    let account = Self.claudeAccount(configFile: ClaudeStatusLineHook.claudeConfigFile)
-                    if let org = account?.org { self.noteClaudeAccount(org, profileID: account?.id) }
-                    let card = self.readClaudeHookUsage(maxAge: 30 * 60).map {
-                        self.claudeCardFromHook($0).withAccount(account)
-                    } ?? self.claudePrimarySnapshot(account: account)
-                    let other = self.claudeOtherAccountSnapshot(cliOrg: account?.org)
-                    return [card] + [other].compactMap { $0 }
+                // Claude.app's card follows the CLI's, or its own schedule when that one is unlinked.
+                let paced = unlinked.hides("Claude", iconName: "claude", account: claudeMain) ? Self.claudeDesktopCardName : "Claude"
+                if skip.contains(paced) {
+                    return self.claudeSavedCards(main: { account in
+                        if let org = account?.org { self.noteClaudeAccount(org, profileID: account?.id) }
+                        return self.readClaudeHookUsage(maxAge: 30 * 60).map {
+                            self.claudeCardFromHook($0).withAccount(account)
+                        } ?? self.claudePrimarySnapshot(account: account)
+                    }, unlinked: unlinked)
                 }
                 // Claude Code's own `/usage` may follow two failed requests, and takes a while on a slow network.
                 if let cards = await withTimeout(seconds: 28, operation: {
-                    await fetchClaudeCards(userInitiated: userInitiated)
+                    await fetchClaudeCards(userInitiated: userInitiated, unlinked: unlinked)
                 }) { return cards }
-                let account = Self.claudeAccount(configFile: ClaudeStatusLineHook.claudeConfigFile)
-                return [self.claudePrimarySnapshot(account: account)]
-                    + [self.claudeOtherAccountSnapshot(cliOrg: account?.org)].compactMap { $0 }
+                return self.claudeSavedCards(main: { self.claudePrimarySnapshot(account: $0) }, unlinked: unlinked)
             }
-            group.addTask {
-                if skip.contains("Codex") { return [self.codexLocalOrSnapshot(home: codexMain)] }
-                return [await withTimeout(seconds: 8) { await fetchCodex(home: codexMain) }
-                    ?? self.codexSnapshotOrFallback(home: codexMain)]
+            if readsCodexMain {
+                group.addTask {
+                    if skip.contains("Codex") { return [self.codexLocalOrSnapshot(home: codexMain)] }
+                    return [await withTimeout(seconds: 8) { await fetchCodex(home: codexMain) }
+                        ?? self.codexSnapshotOrFallback(home: codexMain)]
+                }
             }
             // Second logins (`~/.claude-work`, `~/.codex-work`): one card each, only when the dir exists.
             for (extra, account) in claudeExtras {

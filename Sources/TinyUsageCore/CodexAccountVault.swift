@@ -96,6 +96,22 @@ enum CodexAccountVault {
         }
     }
 
+    /// Deletes the saved copy of an account the user unlinked. `save` keeps it from coming back.
+    static func forget(_ accountID: String) throws {
+        let dir = directory(for: accountID)
+        guard FileManager.default.fileExists(atPath: dir.path) else { return }
+        try FileManager.default.removeItem(at: dir)
+    }
+
+    /// Whether the copy kept here is the only one: no Codex home and not CC Switch has the account.
+    static func isOnlyCopy(_ accountID: String) -> Bool {
+        let source = LiveUsageDataSource(), main = source.codexHome()
+        let homes = [main] + source.codexExtraAccounts(mainHome: main).map(\.dir)
+        return stored().contains { $0.accountID == accountID }
+            && !homes.contains { source.codexAccount(home: $0)?.id == accountID }
+            && !sources(mainHome: main).compactMap(login(from:)).contains { $0.accountID == accountID }
+    }
+
     /// One card per saved account, apart from those a Codex home already shows.
     static func accounts(excluding owned: Set<String>) -> [ExtraAccount] {
         stored().filter { !owned.contains($0.accountID) }.map { login in
@@ -260,7 +276,10 @@ enum CodexAccountVault {
     }
 
     private static func save(_ auth: [String: Any], for accountID: String) {
-        guard let data = try? JSONSerialization.data(withJSONObject: auth,
+        // Every refresh finds an unlinked login in ~/.codex or CC Switch again, and a renewal may be
+        // on its way as it is unlinked.
+        guard !UnlinkedAccount.load().contains(where: { $0.iconName == "codex" && $0.accountID == accountID }),
+              let data = try? JSONSerialization.data(withJSONObject: auth,
                                                      options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         else { return }
         let dir = directory(for: accountID)
